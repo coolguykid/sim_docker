@@ -44,6 +44,58 @@ python -m http.server 8767 --bind 127.0.0.1 --directory web-demo
 
 接入时需对齐区域/设施 ID、拓扑、时间戳、指标单位和缺失值语义，并替换对应的模拟数据入口。
 
+## 协作说明
+
+### 分工与分支
+
+- `main` 保持可运行，作为双方共同的前端基线；每项任务从最新 `main` 创建独立分支，通过 PR 审查后合并，不直接向 `main` 提交。
+- 前端负责人负责布局、样式、交互和图表显示；数据接入负责人负责接口请求、字段映射、历史数据及实时订阅；算法和指标口径由后端负责人提供并确认。
+- 双方避免同时改动同一界面文件；接入逻辑尽量放在独立适配模块，必要的页面调用点通过 PR 协商。
+
+以数据接入为例，在仓库根目录执行：
+
+```powershell
+git fetch origin
+git switch main
+git pull --ff-only origin main
+git switch -c codex/region-data-integration
+```
+
+前端优化同样从最新 `main` 建分支，使用独立任务名称。工作区有未提交修改时先妥善保存，避免切换分支时混入其他任务。
+
+### 数据接入约定
+
+1. 先约定区域/设施 ID、拓扑坐标与单位、时间戳与时区、指标单位、缺失值与零值，以及策略/运行 ID；明确区分历史观测、历史 DT 推演和未来预测。
+2. 保留可独立运行的离线演示模式；真实接口缺少数据时明确显示暂无数据，不静默混用模拟值。切换区域时关闭旧订阅，并处理断线与重新连接。
+3. 建议分批提交 PR：拓扑与当前状态 → 历史/推演/预测曲线 → 实时订阅与策略结果，逐步验证字段映射和界面表现。
+
+旧分支 `feat/region-dt-docker-frontend` 的接入改动曾合并后撤销，仅作为迁移参考。请从最新 `main` 新建分支迁移，不直接重新合并旧分支，也不要用旧版 `regional.js` 或 `index.html` 覆盖当前文件。需要复用适配模块时，可在新分支中按需取回：
+
+```powershell
+git restore --source=origin/feat/region-dt-docker-frontend -- web-demo/region-db-topology.js web-demo/region-simulation-results.js
+```
+
+取回后仍需按当前界面接入并验证；迁移完成前保留旧分支作为参考。
+
+### 提交、审查与合并
+
+修改完成后，只暂存本次任务的明确文件。例如仅修改区域界面时：
+
+```powershell
+git add web-demo/regional.js
+git commit -m "feat: 接入区域DT数据"
+git push -u origin codex/region-data-integration
+gh pr create --base main --head codex/region-data-integration --title "feat: 接入区域DT数据" --body "说明接入范围、接口约定和验证结果"
+```
+
+按实际修改调整文件清单和提交说明。`push` 只上传分支；PR 用于对比和审查，合并后改动才进入 `main`。
+
+- 如果 `main` 在开发期间更新，在自己的任务分支执行 `git fetch origin`、`git merge origin/main`，解决冲突并重新验证，再推送。冲突处理需保留双方的界面与接入改动。
+- PR 写清变更范围、数据来源、已执行验证和未验证项。数据接入负责人核对数据正确性，前端负责人检查显示效果，审查通过后再合并。
+- 涉及逻辑时运行对应模型测试；涉及界面时检查中心/区域 DT 的桌面交互、16:9 相互跳转、选择、图表与回放，并在 1920×1080、2560×1440、3840×2160 检查重叠、裁切和间距。
+- 当前未配置 GitHub CI；本地测试结果需在 PR 中注明，不能以没有检查项视为验证通过。
+- 合并后双方执行 `git switch main`、`git pull --ff-only origin main` 更新本地基线，再开始下一项任务；确认任务已合并后清理对应分支。
+
 ## 目录与测试
 
 ```text

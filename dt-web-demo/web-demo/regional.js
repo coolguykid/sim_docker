@@ -161,7 +161,7 @@ window.RegionDemo = (() => {
       <div id="rdProjectionCompare" hidden></div><div class="rd-legend" id="rdLegend"></div><div class="rd-legend"><span><i style="background:#7556A0"></i>汇入 · 实线紫</span><span><i style="background:#7C5895"></i>汇出 · 点划紫</span><span><i style="background:#A27B29"></i>层间上行 · 金虚线</span><span><i style="background:#377F94"></i>层间下行 · 蓝点划线</span><span>○节点　┄关闭　▰排空　×缺失</span></div>
       <div class="rd-message" id="rdMessage" aria-live="polite"></div></section>
       <aside class="rd-aside">      <section class="panel" id="rdRankPanel"><div class="rd-head"><h3>本区域主干利用率排序</h3><span id="rdRankScope" class="rd-note"></span></div><div class="rd-toolbar"><select id="rdType" aria-label="管道类型"><option value="all">全部类型</option><option value="main">主用</option><option value="reserve">备用</option></select><select id="rdOpen" aria-label="开放状态"><option value="all">全部状态</option><option>开放</option><option>关闭</option><option>排空</option><option value="missing">缺失</option></select><select id="rdLoad" aria-label="拥堵等级"><option value="all">全部负载</option><option value="high">高负载 ≥85%</option><option value="low">负载 &lt;85%</option></select><input id="rdSearch" type="search" placeholder="搜索 ID，例如 L1-P01" aria-label="搜索管道或连接ID"><button id="rdSearchGo">定位</button></div><div class="rd-ranks" id="rdRanks"></div></section><section class="panel rd-detail" id="rdDetail"></section></aside></div><div class="rd-small rd-visibility" id="rdVisible"></div><div class="rd-evaluations" id="rdEvaluations"></div>
-      <div class="rd-lower"><div><section class="panel"><div class="rd-head"><div><h3 id="rdChartTitle"></h3><span class="rd-note">实线模拟历史 / 虚线模拟预测 / 缺失留断点</span></div><div class="rd-chart-tabs" id="rdChartTabs">${[['count','数量'],['speed','均速'],['flow','流量'],['density','密度']].map(([k,v])=>`<button data-chart="${k}">${v}</button>`).join('')}<label class="rd-note"><input id="rdPrediction" type="checkbox" checked>预测</label></div></div><div class="rd-history"><canvas id="rdHistory" aria-label="所选对象历史与预测曲线"></canvas></div><div id="rdForecastNote" class="rd-chart-caption rd-small"></div></section>
+      <div class="rd-lower"><div><section class="panel"><div class="rd-head"><div><h3 id="rdChartTitle"></h3><span class="rd-note">实线模拟历史 / 虚线模拟预测 / 缺失留断点</span></div><div class="rd-chart-tabs" id="rdChartTabs">${[['count','数量'],['speed','均速'],['flow','流量'],['density','密度']].map(([k,v])=>`<button data-chart="${k}">${v}</button>`).join('')}<label class="rd-note"><input id="rdPrediction" type="checkbox" checked>预测</label></div></div><div class="rd-history"><canvas id="rdHistory" aria-label="所选对象历史与预测曲线"></canvas></div><div class="rd-chart-caption rd-small"><div id="rdObjectHistoryLegend" class="rd-object-history-legend" aria-label="对象历史与预测图例"><span><i class="rd-history-observed"></i>历史运行（模拟）</span><span id="rdHistoryDtLegend"><i class="rd-history-dt"></i>历史DT推演（模拟）</span><span id="rdHistoryPredictionLegend"><i class="rd-history-prediction"></i>预测（模拟）</span></div><span id="rdForecastNote"></span></div></section>
       <div class="rd-mini-grid"><section class="panel"><div class="rd-head"><h3>通行约束 · 上限与运行对比</h3><span class="rd-note">约束虚线 / 运行实线</span></div><div class="rd-mini-chart"><canvas id="rdLimits" aria-label="安全距离与最小纵向间距、速度上限与运行最高速度对比"></canvas></div><div class="rd-chart-caption rd-small"><div class="rd-limits-legend" aria-label="通行约束线条图例"><span><i class="rd-limit-distance rd-limit-bound"></i>安全距离下限 · m</span><span><i class="rd-limit-distance"></i>运行最小纵向间距 · m</span><span><i class="rd-limit-speed rd-limit-bound"></i>速度上限 · m/s</span><span><i class="rd-limit-speed"></i>运行最高速度 · m/s</span></div><span id="rdLimitsNote"></span></div></section></div></div>
 </div>
       <section class="panel rd-time"><button id="rdPlay">暂停</button><button id="rdReplay">重新播放</button><strong id="rdTime"></strong><input id="rdTimeSlider" type="range" min="0" max="3600" step="1" value="1800" aria-label="区域仿真时间秒"><select id="rdRate" aria-label="动画播放倍率"><option>1</option><option selected>15</option><option>30</option><option>60</option></select><span class="rd-note">×</span><button id="rdLatest">返回末帧</button></section><div class="rd-metadata" id="rdTimeMeta"></div><label>回放轮次 <select id="rdAttempts"></select></label> <button id="rdLoadReplay">加载回放</button>
@@ -392,7 +392,9 @@ window.RegionDemo = (() => {
     $('rdUtilState').dataset.level=utilLevel;$('rdUtilState').textContent=utilText;
     $('rdScope').textContent=Q.dbTopology?`${regionId()} · 整个区域当前推演帧 · 拓扑 v${Q.dbTopology.topologyVersion}`:`${regionId()} · ${list.length}根筛选主干 · 缺失${a.missingCount}根已排除`;
     $('rdMapTitle').textContent=Q.dbTopology?`${regionId()} · PostgreSQL区域路网`:`${regionId()} · 自由飞与分层主干连接`;
-    $('rdCameraTitle').textContent=Q.dbTopology?'数据库拓扑 / 节点—管道—匝道—航道':(projected?RegionProjection.label()+' / ':'')+({overview:'区域总览 / 六层结构',in:'汇入示例 / 自由飞 → 主干',out:'汇出示例 / 主干 → 自由飞'}[Q.focus]);
+    const cameraTitle=$('rdCameraTitle');
+    cameraTitle.parentElement.hidden=Boolean(Q.dbTopology);
+    cameraTitle.textContent=Q.dbTopology?'':(projected?RegionProjection.label()+' / ':'')+({overview:'区域总览 / 六层结构',in:'汇入示例 / 自由飞 → 主干',out:'汇出示例 / 主干 → 自由飞'}[Q.focus]);
     const end=playbackEndSeconds();$('rdTimeSlider').max=end;$('rdTime').textContent=clock(t);$('clock').textContent=clock(t);$('rdTimeSlider').value=t;$('rdPlay').textContent=Q.state.playing?'Ⅱ 暂停':t>=end?'↻ 重播':'▶ 播放';
     $('rdTimeMeta').textContent=Q.dbTopology?(Q.dbSimulation?`区域${Q.dbTopology.regionId} DT推演 ${Q.dbSimulation.runId} / attempt ${Q.dbSimulation.attemptId} · 帧 ${nfmt(Q.dbSimulationSnapshot?.frameTime)}s · 统计 ${nfmt(Q.dbSimulationSnapshot?.statisticsTime)}s`:`区域${Q.dbTopology.regionId} PostgreSQL路网 · 当前没有可回放的DT推演CSV`):`仿真 ${C.date} ${clock(t)} 北京时间 · 模拟采样 ${clock(t)} / 1s口径 · 动画 ${Q.rate}× · ${Q.state.playing?'播放':'暂停 / 回放'} · ${C.version} · 本地生成`;
     $('rdExpand').classList.toggle('active',Q.expanded);$('rdExpand').setAttribute('aria-pressed',Q.expanded);
@@ -637,7 +639,6 @@ window.RegionDemo = (() => {
     }
 
     if(Q.show.labels){const labeled=new Set();for(const pipe of ordered){if(labeled.has(pipe.layerId))continue;labeled.add(pipe.layerId);const layer=layers.find(value=>String(value.layerId)===String(pipe.layerId)),p=P(pipe.points[0]);c.fillStyle='#4F695A';c.font='10px "Microsoft YaHei"';c.fillText(`L${pipe.layerId} · ${nfmt(layer?.angle)}° · ${nfmt(layer?.height)}m`,p.x+5,p.y-7);}}
-    c.fillStyle='#40584B';c.font='600 13px "Microsoft YaHei"';c.fillText(`${regionId()} 数据库路网 · topology v${db.topologyVersion}`,18,26);c.font='11px "Microsoft YaHei"';c.fillStyle='#66736B';c.fillText(`${db.nodes.size}节点 · ${db.pipes.length}管道 · ${db.ramps.length}匝道 · ${db.funnels.length}漏斗 · ${db.lanes.length}航道`,18,44);
     Q.visible=0;Q.eligible=0;Q.sceneLabels=[];
     const desc=`区域${db.regionId}数据库真实拓扑：${db.nodes.size}节点、${db.pipes.length}管道、${db.ramps.length}匝道、${db.funnels.length}漏斗、${db.lanes.length}航道。`,performanceCount=simulated?.statistics.length||0;
     $('rdScene').setAttribute('aria-description',desc);$('rdVisible').textContent=simulated?`DT推演 ${simulated.runId} · ${simulated.frameTime}s · 当前区域 ${uavCount} 架 · ${performanceCount}个路段具有60秒滑动统计。`:desc+' 当前没有可回放的DT推演CSV。';Q.renderMs=performance.now()-start;
@@ -665,6 +666,8 @@ window.RegionDemo = (() => {
     c.fillStyle='#647169';c.textAlign='center';for(const t of [from,(from+to)/2,to])c.fillText(t<0?'开始前':clock(t).slice(0,8),X(t),h-(xLabel?23:7));if(xLabel)c.fillText(xLabel,L+ww/2,h-5);c.textAlign='left';
   }
   function drawDatabaseCharts(){
+    $('rdObjectHistoryLegend').hidden=true;Q.historyChart=null;
+    $('rdHistory').setAttribute('aria-label','所选对象区域DT统计与预测曲线');
     const item=Q.dbTopology?.objects.get(Q.dbSelected),pipe=item?.key?.startsWith('pipe:'),ramp=item?.key?.startsWith('ramp:'),edgeType=pipe?'pipe':ramp?'ramp':null,edgeId=Number(pipe?item.pipeId:ramp?item.rampId:NaN),state=item?.state||{},now=Number(Q.dbSimulationSnapshot?.statisticsTime??Q.dbSimulationSnapshot?.frameTime??0),historyFrom=now-180,historyFloor=Math.max(0,historyFrom),historyTo=now+180;
     const observations=[];
     if(edgeType)for(const [time,map] of [...Q.dbSimulationStatsHistory].sort((a,b)=>a[0]-b[0])){if(time<historyFloor||time>now)continue;const value=map.get(`${edgeType}:${edgeId}`);if(value)observations.push({t:time,value});}
@@ -691,12 +694,48 @@ window.RegionDemo = (() => {
     const distances=vs.map(v=>v.position.reduce((sum,x,i)=>sum+(x-a[i])*d[i]/len,0)).sort((x,y)=>x-y);
     return {gap:distances.length<2?null:Math.min(...distances.slice(1).map((v,i)=>v-distances[i])),maxSpeed:vs.length?Math.max(...vs.map(v=>v.speed)):null};
   }
+  const objectHistoryCache=new Map();
+  function historicalDtCounts(object,from,to){
+    // Simulate from before the visible window; keep heavy work off the UI thread.
+    const anchor=Math.max(0,Math.floor(from/180)*180),key=Q.key+'|'+anchor;
+    let entry=objectHistoryCache.get(key);
+    if(!entry){
+      const input=captureBranch(360,{preserveView:true,time:anchor});
+      entry={counts:null,worker:null,timer:null,disposed:false,error:null};objectHistoryCache.set(key,entry);
+      while(objectHistoryCache.size>2){const oldest=objectHistoryCache.keys().next().value,old=objectHistoryCache.get(oldest);old.disposed=true;old.worker?.terminate();clearTimeout(old.timer);objectHistoryCache.delete(oldest);}
+      const redraw=()=>{if(Q.state.view==='region'&&!Q.dbTopology&&!RegionProjection.active())drawCharts();};
+      const finish=counts=>{if(entry.disposed)return;entry.counts=counts;entry.worker?.terminate();entry.worker=null;redraw();};
+      const fallback=()=>{
+        entry.worker?.terminate();entry.worker=null;
+        try{
+          const counts=Object.fromEntries([...objects.keys()].map(id=>[id,[]]));
+          const runner=BranchSimulation.createRunner(input,false,null,{retainFrames:false,onFrame:frame=>{if(frame.elapsed%5!==0)return;for(const id of Object.keys(counts))counts[id].push({t:anchor+frame.elapsed,y:frame.states[id]?.n??null});}});
+          let elapsed=0;const pump=()=>{if(entry.disposed)return;try{runner.advance(++elapsed);if(elapsed<input.horizon)entry.timer=setTimeout(pump,0);else finish(counts);}catch(error){entry.error=error.message;redraw();}};
+          entry.timer=setTimeout(pump,0);
+        }catch(error){entry.error=error.message;}
+      };
+      try{
+        entry.worker=new Worker('object-history-worker.js');
+        entry.worker.onmessage=({data})=>{if(entry.disposed)return;if(data.error)fallback();else finish(data.counts);};
+        entry.worker.onerror=event=>{event.preventDefault();if(!entry.disposed)fallback();};
+        entry.worker.postMessage(input);
+      }catch(error){fallback();}
+    }
+    return {anchor,ready:!!entry.counts,error:entry.error,points:(entry.counts?.[object.id]||[]).filter(point=>point.t>=Math.max(0,from)&&point.t<=to)};
+  }
   function drawCharts(){const start=performance.now(),t=Q.snap.t,from=t-180,to=t+180,o=objects.get(Q.selected),info=metricInfo[Q.chart];
+    $('rdObjectHistoryLegend').hidden=false;
     $('rdChartTitle').textContent=(o?o.id:'未选对象')+' · '+info[0]+'历史 / 预测（模拟）';
+    $('rdHistoryDtLegend').hidden=Q.chart!=='count';$('rdHistoryPredictionLegend').hidden=!Q.show.prediction;Q.historyChart=null;
     if(o){const hist=[];for(let tt=Math.max(0,from);tt<t;tt+=C.historyStep)hist.push({t:tt,y:info[2](stats(o,tt,activeVehicles(tt)))});hist.push({t,y:info[2](Q.snap.states.get(o.id))});
       const current=hist.at(-1).y,pred=Array.from({length:7},(_,i)=>({t:t+i*30,y:current==null?null:Math.max(0,current*(1+.07*Math.sin(i*.6)))}));
-      chart('rdHistory',[{data:hist,color:'#387D69'},{data:Q.show.prediction?pred:[],color:'#7556A0',dash:[6,4]}],{from,to,unit:info[1],forecastAt:t});
+      const dt=Q.chart==='count'?historicalDtCounts(o,from,t):null;
+      $('rdHistoryDtLegend').lastChild.textContent='历史DT推演（模拟）'+(dt?.error?' · 暂不可用':dt&&!dt.ready?' · 计算中':'');
+      const series=[{data:hist,color:'#387D69'},...(dt?[{data:dt.points,color:'#316E91',points:dt.points.length===1}]:[]),{data:Q.show.prediction?pred:[],color:'#7556A0',dash:[6,4]}];
+      Q.historyChart={objectId:o.id,metric:Q.chart,from,to:t,dtAnchor:dt?.anchor??null,dtReady:dt?.ready??false,dtError:dt?.error??null,observed:hist,dt:dt?.points||[],predicted:Q.show.prediction?pred:[]};
+      chart('rdHistory',series,{from,to,unit:info[1],forecastAt:t});
     }else chart('rdHistory',[],{from,to,unit:info[1],forecastAt:t});
+    $('rdHistory').setAttribute('aria-label',`${o?o.id+' · ':''}${info[0]}：历史运行（模拟）${Q.chart==='count'?'、历史DT推演（模拟）':''}${Q.show.prediction?'、预测（模拟）':''}`);
     $('rdForecastNote').textContent=`起报 ${clock(t)} · 历史 / 预测各3分钟`;
     const limitFrom=Math.max(0,t-600),times=[];for(let tt=limitFrom;tt<t;tt+=30)times.push(tt);times.push(t);
     const observed=times.map(tt=>({t:tt,...(!o||o.kind!=='pipe'?{gap:null,maxSpeed:null}:constraintObservation(o,objectSnapshot(o,tt)))}));
@@ -732,7 +771,7 @@ window.RegionDemo = (() => {
   }
   function resize(){if(Q.ready&&Q.state.view==='region'){drawScene();if(!RegionProjection.active())drawCharts();RegionEvaluation.refresh();}}
   // Read-only hooks inspect the same model used by the scene and charts.
-  function inspect(t=Q.state.t*60){const snap=arguments.length?snapshot(t):(RegionProjection.snapshot()||snapshot(t)),list=filteredPipes(snap);return {t:snap.t,currentTime:Q.state.t*60,region:regionId(),scenario:Q.state.scenario,selected:Q.selected,labels:Q.sceneLabels||[],vehicles:snap.vehicles,states:Object.fromEntries(snap.states),scope:aggregateScope(list,snap),completion:snap.completion||completion(t),visible:Q.visible,paths:Q.drawnPaths,config:C};}
+  function inspect(t=Q.state.t*60){const snap=arguments.length?snapshot(t):(RegionProjection.snapshot()||snapshot(t)),list=filteredPipes(snap);return {t:snap.t,currentTime:Q.state.t*60,region:regionId(),scenario:Q.state.scenario,selected:Q.selected,labels:Q.sceneLabels||[],vehicles:snap.vehicles,states:Object.fromEntries(snap.states),scope:aggregateScope(list,snap),completion:snap.completion||completion(t),visible:Q.visible,paths:Q.drawnPaths,historyChart:Q.historyChart||null,config:C};}
   const centerModels=new Map(),centerCache=new Map();
   function centerSample(r,l,t,scenario){const key=r+':'+scenario,time=t*60,cacheKey=key+':'+time;let groups=centerCache.get(cacheKey);
     if(!groups){let model=centerModels.get(key);if(!model){model=makeModel(r,scenario);centerModels.set(key,model);}const vs=activeVehicles(time,model);groups=[];

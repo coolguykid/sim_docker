@@ -76,7 +76,7 @@
   const color=r=>colors[(r.number-1)%colors.length];
   const region=i=>'R'+String(i.region+1).padStart(2,'0');
   const clock=t=>[10+Math.floor(t/3600),Math.floor(t/60)%60,Math.floor(t)%60].map(v=>String(v).padStart(2,'0')).join(':');
-  const charts=prefix=>metrics.map(p=>'<figure class="rd-error-chart"><figcaption>'+p.label+(prefix==='rdHistory'?' RMSE':'')+' · '+p.unit+'</figcaption><div class="rd-eval-plot"><canvas id="'+prefix+p.suffix+'" role="img" aria-label="'+p.label+(prefix==='rdHistory'?' RMSE':'')+'随时间变化"></canvas></div></figure>').join('');
+  const charts=prefix=>metrics.map(p=>'<figure class="rd-error-chart"><figcaption title="'+p.label+'（待定）'+(prefix==='rdHistory'?' RMSE':'')+' · '+p.unit+'"><span class="rd-metric-heading"><span class="rd-metric-name">'+p.label+'</span><span class="rd-metric-pending">（待定）</span></span><span class="rd-metric-unit">'+(prefix==='rdHistory'?'RMSE · ':'')+p.unit+'</span></figcaption><div class="rd-eval-plot"><canvas id="'+prefix+p.suffix+'" role="img" aria-label="'+p.label+'（待定）'+(prefix==='rdHistory'?' RMSE':'')+'随时间变化"></canvas></div></figure>').join('');
   function mount(){
     $('rdEvaluations').innerHTML=
       '<section class="panel rd-history-panel"><div class="rd-head"><h3>区域DT · 历史观测与当前推演对比</h3><span class="badge">历史观测：模拟替代</span></div><div class="rd-eval-body">'+
@@ -143,7 +143,7 @@
   function drawEffect(){
     if(!root.RegionDemo||!$('rdEffectWait'))return;const list=records.filter(r=>r.group===selectedGroup);const i=list[0]?.input,from=i?.time??RegionDemo.context().currentTime;
     const stamp=selectedGroup+'|'+list.map(r=>r.number).join(',');if(stamp!==effectStamp){effectStamp=stamp;effectSeries=metrics.map(p=>list.map(r=>({color:color(r),dash:r.policyId==='baseline'?[5,3]:[],data:r.timeline.map(f=>({t:f.t,y:f[p.key]}))})));}
-    for(let k=0;k<metrics.length;k++){const p=metrics[k];RegionDemo.drawComparison('rdEffect'+p.suffix,effectSeries[k],{from,to:from+(i?.horizon??600),unit:p.unit,axes:true,xLabel:'时间',empty:'尚无推演记录'});$('rdEffect'+p.suffix).setAttribute('aria-label',p.label+(list.length?'随时间变化':'：尚无推演记录'));}
+    for(let k=0;k<metrics.length;k++){const p=metrics[k];RegionDemo.drawComparison('rdEffect'+p.suffix,effectSeries[k],{from,to:from+(i?.horizon??600),unit:p.unit,axes:true,xLabel:'时间',empty:'尚无推演记录'});$('rdEffect'+p.suffix).setAttribute('aria-label',p.label+'（待定）'+(list.length?'随时间变化':'：尚无推演记录'));}
   }
   function drawHistory(){
     for(let k=0;k<metrics.length;k++){const p=metrics[k];RegionDemo.drawComparison('rdHistory'+p.suffix,historySeries[k],{from:history.from,to:history.to,unit:'RMSE · '+p.unit,axes:true,xLabel:'时间'});}

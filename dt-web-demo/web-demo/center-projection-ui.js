@@ -11,7 +11,7 @@ window.CenterProjectionUI=(()=>{
   const fmt=(value,digits=0)=>value==null?'暂无数据':value.toLocaleString('zh-CN',{maximumFractionDigits:digits});
   function toolsHTML(){return '<strong>全域推演</strong><select id="cdProjectionHorizon" aria-label="中心推演时长"><option value="300">未来5分钟</option><option value="600" selected>未来10分钟</option><option value="900">未来15分钟</option></select><select id="cdPolicy" aria-label="中心推演策略"><option value="baseline">维持现状</option><option value="balance" selected>域间均衡导引</option><option value="reserve">均衡＋备用容量</option></select><button id="cdProjectionRun">从当前全域推演</button><button id="cdProjectionBase" disabled>基线</button><button id="cdProjectionPolicy" disabled>策略</button><button id="cdProjectionExit" hidden>返回当前态势</button><span id="cdProjectionSource" role="status"></span>';}
   const chartId=(prefix,key)=>prefix+(key==='meanWait'?'':key);
-  const chartsHTML=(prefix,rmse=false)=>'<div class="cd-comparison-charts">'+Object.entries(metrics).map(([key,item])=>'<figure><figcaption>'+item.label+(rmse?' RMSE':'')+' · '+item.unit+'</figcaption><div class="cd-mini-chart"><canvas id="'+chartId(prefix,key)+'" role="img" aria-label="'+item.label+(rmse?' RMSE':'')+'随时间变化"></canvas></div></figure>').join('')+'</div>';
+  const chartsHTML=(prefix,rmse=false)=>'<div class="cd-comparison-charts">'+Object.entries(metrics).map(([key,item])=>'<figure><figcaption title="'+item.label+'（待定）'+(rmse?' RMSE':'')+' · '+item.unit+'"><span class="cd-metric-heading"><span class="cd-metric-name">'+item.label+'</span><span class="cd-metric-pending">（待定）</span></span><span class="cd-metric-unit">'+(rmse?'RMSE · ':'')+item.unit+'</span></figcaption><div class="cd-mini-chart"><canvas id="'+chartId(prefix,key)+'" role="img" aria-label="'+item.label+'（待定）'+(rmse?' RMSE':'')+'随时间变化"></canvas></div></figure>').join('')+'</div>';
   function cardHTML(){return '<div class="cd-toolbar"><label>比较组 <select id="cdProjectionGroup" aria-label="中心推演比较组"></select></label><button id="cdProjectionClear">清空记录</button><span class="cd-note">最近8次</span></div><div class="cd-run-legend" id="cdPolicyLegend"></div>'+chartsHTML('cdPolicyPlot')+'<div class="cd-policy-summary" id="cdPolicySummary" role="status" aria-live="polite"></div><details class="cd-method"><summary>查看指标口径</summary><div class="cd-metadata" id="cdPolicyMeta"></div></details>';}
   function mount(config){
     hooks=config;$('cdProjectionTools').innerHTML=toolsHTML();
@@ -63,7 +63,7 @@ window.CenterProjectionUI=(()=>{
     $('cdPolicyLegend').innerHTML=last?'<span><i style="border-color:#647169;border-top-style:dashed"></i>基线 · 维持现状</span>'+list.filter(r=>r.policy!=='baseline').map(r=>'<span><i style="border-color:'+r.color+'"></i>#'+r.number+' '+r.label+'</span>').join(''):'';
     const hasRecords=records.length>0;
     document.querySelector('#centerDemo .cd-policy-card').classList.toggle('has-records',hasRecords);
-    if(!hasRecords)for(const key of Object.keys(metrics))$(chartId('cdPolicyPlot',key)).setAttribute('aria-label','尚无推演记录');
+    if(!hasRecords)for(const key of Object.keys(metrics))$(chartId('cdPolicyPlot',key)).setAttribute('aria-label',metrics[key].label+'（待定）：尚无推演记录');
     $('cdPolicySummary').textContent=a?'当前'+(mode==='baseline'?'基线':result.policy.label)+' · 等待 '+fmt(a.metrics.meanWait,1)+'s/架 · 排队 '+fmt(a.metrics.queue)+'架 · 完成 '+fmt(a.metrics.completed)+'架':last?'最近 '+records.length+'/8 次 · 本组 '+list.length+' 次 · #'+last.number+' '+last.label:'选择策略后启动推演';
     $('cdPolicyMeta').textContent=last?'全域 · 起报 '+hooks.time(last.time)+' · '+last.horizon/60+'分钟 · 高负载按区域×层宏观单元累计':'六项指标与区域DT对应；高负载粒度为区域×层，全部为本地模拟。';
     $('cdPolicyMeta').title='平均等待=起报后累计排队秒/初始在途及累计新需求；数量与均速不含入口排队；高负载≥85%，宏观单元·秒不等于细管道·秒；累计指标从起报归零。';
@@ -73,6 +73,7 @@ window.CenterProjectionUI=(()=>{
     if(stamp!==plotStamp){plotStamp=stamp;plotSeries=Object.keys(metrics).map(key=>{const points=frames=>frames.map(f=>({x:f.time,y:f.metrics[key]}));return first?[{name:'基线',color:'#647169',dash:[5,4],points:points(first.baseline)},...list.filter(r=>r.policy!=='baseline').map(r=>({name:'#'+r.number,color:r.color,points:points(r.frames)}))]:[];});}
     Object.entries(metrics).forEach(([key,item],i)=>{
       const id=chartId('cdPolicyPlot',key);plot(id,plotSeries[i],{unit:item.unit,xMin:first?.time??0,xMax:first?first.time+first.horizon/60:10,vertical:first&&active()&&result.input.id===group?current().time:null,verticalLabel:'回放',axes:true,xLabel:'时间',legend:false,empty:'尚无推演记录'});
+      const label=item.label+'（待定）',description=$(id).getAttribute('aria-label');if(!description.startsWith(label))$(id).setAttribute('aria-label',label+' · '+description);
       $(id).title='基线：维持现状\n'+list.map(r=>'#'+r.number+' '+r.label).join('\n');
     });
   }

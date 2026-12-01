@@ -48,7 +48,8 @@ const server=http.createServer((req,res)=>{const name=decodeURIComponent(new URL
     await page.locator('#rdProjectionTime').evaluate(el=>{el.value=0;el.dispatchEvent(new Event('input'));});
     const actual=await plots(),historyPlots=actual.slice(0,6),effects=actual.slice(6),units=['s/架','架','管道·秒','架','架','m/s'];
     assert.deepEqual(historyPlots.map(p=>p.options.unit),units.map(u=>'RMSE · '+u));assert.deepEqual(effects.map(p=>p.options.unit),units);
-    assert.deepEqual((await page.locator('.rd-history-panel figcaption').allTextContents()).map(s=>s.replace(' RMSE','')),await page.locator('.rd-effect-panel figcaption').allTextContents());
+    assert.deepEqual(await page.locator('.rd-history-panel .rd-metric-heading').allTextContents(),await page.locator('.rd-effect-panel .rd-metric-heading').allTextContents());
+    assert.deepEqual((await page.locator('.rd-history-panel .rd-metric-unit').allTextContents()).map(s=>s.replace(/^RMSE · /,'')),await page.locator('.rd-effect-panel .rd-metric-unit').allTextContents());
     assert((await page.locator('.rd-history-panel canvas').evaluateAll(els=>els.map(el=>el.getAttribute('aria-label')))).every(s=>s.includes('RMSE')));
     const expected=await page.evaluate(()=>{const {latest,history,records}=RegionEvaluation.inspect();return {dt:history.dt,history:history.timeline,records:records.map(r=>r.timeline),keys:RegionEvaluation.metrics.map(p=>p.key)};});
     for(let k=0;k<6;k++){

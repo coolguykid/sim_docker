@@ -35,7 +35,7 @@ window.CenterHistoryUI=(()=>{
       status.textContent='补算到 '+hooks.clock(to/60)+' · '+(runtime.mode==='worker'?'后台线程':'本地分批计算')+'已至 '+hooks.clock(done/60);
       progress.max=maximum;progress.value=done;progress.setAttribute('aria-label','历史态势计算进度');label.textContent=percent+'%';message.append(status,progress,label);message.classList.add('is-loading');
     }
-    Object.entries(PU.metrics).forEach(([k,item],i)=>hooks.plot(PU.chartId('cdHistoryPlot',k),series[i],{unit:'RMSE · '+item.unit,xMin:from/60,xMax:to/60,axes:true,xLabel:'时间',legend:false}));
+    Object.entries(PU.metrics).forEach(([k,item],i)=>{hooks.plot(PU.chartId('cdHistoryPlot',k),series[i],{unit:'RMSE · '+item.unit,xMin:from/60,xMax:to/60,axes:true,xLabel:'时间',legend:false});const canvas=$(PU.chartId('cdHistoryPlot',k)),label=item.label+'（待定）',description=canvas.getAttribute('aria-label');if(!description.startsWith(label))canvas.setAttribute('aria-label',label+' · '+description);});
   }
   return {cardHTML,mount,refresh,inspect:()=>({history,runtime:runtime?{key:runtime.key,to:runtime.to,target:runtime.target,mode:runtime.mode,cacheSize:cache.size,error:runtime.error}:null})};
 })();

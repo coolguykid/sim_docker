@@ -40,7 +40,7 @@ const server=http.createServer((req,res)=>{const name=decodeURIComponent(new URL
       await page.evaluate(()=>{S.t=20;render();});
     });
     await check('full-domain history is independent of region/layer selection and manual future replay',async()=>{
-      const before=await page.evaluate(()=>CenterHistoryUI.inspect().history);await page.locator('#cdHeat [data-region="20"][data-layer="2"]').click();assert.deepEqual(await page.evaluate(()=>CenterHistoryUI.inspect().history),before);
+      const before=await page.evaluate(()=>CenterHistoryUI.inspect().history);await page.locator('#cdRanks [data-region="20"]').click();await page.selectOption('#cdLayer','2');assert.deepEqual(await page.evaluate(()=>CenterHistoryUI.inspect().history),before);
       await page.selectOption('#cdProjectionHorizon','300');await page.locator('#cdProjectionRun').click();await page.waitForFunction(()=>CenterProjectionUI.active());
       await page.locator('#cdTime').evaluate(el=>{el.value=300;el.dispatchEvent(new Event('input',{bubbles:true}));});assert.equal(await page.evaluate(()=>S.t),20);assert.deepEqual(await page.evaluate(()=>CenterHistoryUI.inspect().history),before);
       const p=(await plots()).filter(p=>p.id.startsWith('cdPolicyPlot'));assert.equal(p.length,6);assert(p.every(v=>v.series.length===2&&v.options.axes&&v.options.xLabel==='时间'));

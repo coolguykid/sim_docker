@@ -80,6 +80,17 @@
       return {to,runs};
     }};
   }
+  // Compact region/layer history using the unchanged baseline inventory runner.
+  function createTrend(regionId,time,horizon=900,scenario='peak',quality='normal'){
+    if(!M.regions.some(r=>r.id===regionId))throw Error('未知区域');
+    if(!Number.isInteger(horizon)||horizon<0||horizon>3600||horizon%step)throw Error('历史时域须为0–3600秒且为5秒整数倍');
+    const runner=createRunner(buildInput(time,scenario,horizon,quality),'baseline');let initial=true;
+    return {advance(){
+      const frame=initial?runner.current():runner.advance();initial=false;if(!frame)return null;
+      const cells=frame.cells.filter(c=>c.regionId===regionId),groups=[cells,...M.layers.map(l=>cells.filter(c=>c.layerId===l.id))];
+      return {t:frame.time,layers:groups.map(group=>{const {n,speed,flow,density}=M.aggregate(group);return {n,speed,flow,density};})};
+    }};
+  }
   function compare(input,policy='balance'){
     if(!Object.hasOwn(policies,policy))throw Error('未知中心推演策略');
     const baseline=simulate(input,'baseline');return {input,policy:{id:policy,label:policies[policy]},baseline,strategy:policy==='baseline'?baseline:simulate(input,policy)};
@@ -89,5 +100,5 @@
     const cells=frame.cells,selected=cells.filter(c=>selectedLayer==='all'||c.layerId===selectedLayer);
     return {cells,summary:M.aggregate(selected),regions:M.regions.map(r=>({...r,...M.aggregate(selected.filter(c=>c.regionId===r.id))})),layers:M.layers.map(l=>({...l,...M.aggregate(cells.filter(c=>c.layerId===l.id))})),sampleTime:M.iso(frame.time),quality:input.quality,source:'本地中心宏观推演 · 非真实运行'};
   }
-  const api={capture,compare,snapshot,createHistory};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.CenterProjection=api;
+  const api={capture,compare,snapshot,createHistory,createTrend};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.CenterProjection=api;
 })(typeof window!=='undefined'?window:globalThis);

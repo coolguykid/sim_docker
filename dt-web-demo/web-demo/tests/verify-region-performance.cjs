@@ -50,8 +50,12 @@ const server=http.createServer((req,res)=>{const name=decodeURIComponent(new URL
       const fallback=await browser.newPage({viewport:{width:1600,height:1100}});fallback.on('pageerror',e=>errors.push(e.message));
       if(failure==='constructor')await fallback.addInitScript(()=>{window.Worker=class{constructor(){throw Error('forced worker construction failure');}};});
       else await fallback.route('**/region-history-worker.js',route=>route.fulfill({contentType:'application/javascript',body:'throw Error("forced worker runtime failure");'}));
+      if(failure==='runtime')await fallback.route('**/object-history-worker.js',route=>route.fulfill({contentType:'application/javascript',body:'throw Error("forced object worker runtime failure");'}));
       await fallback.goto(base);await fallback.evaluate(()=>{S.t=1;S.playing=false;render();});await fallback.locator('[data-view="region"]').click();await fallback.waitForFunction(()=>RegionEvaluation.inspect().history?.ready);
       const state=await fallback.evaluate(()=>RegionEvaluation.inspect());assert.equal(state.runtime.mode,'cooperative');assert.equal(state.history.to,60);assert.equal(state.history.timeline.length,13);assert(state.runtime.error.includes('forced worker'));assert(state.history.runs.every(r=>r.timeline.at(-1).t===60));
+      await fallback.waitForFunction(()=>RegionDemo.inspect().historyChart?.dtReady);
+      const objectHistory=await fallback.evaluate(()=>{const chart=RegionDemo.inspect().historyChart,input=RegionDemo.captureBranch(360,{preserveView:true,time:chart.dtAnchor}),expected=BranchSimulation.simulate(input,false).frames.filter(f=>chart.dtAnchor+f.elapsed>=Math.max(0,chart.from)&&chart.dtAnchor+f.elapsed<=chart.to).map(f=>({t:chart.dtAnchor+f.elapsed,y:f.states[chart.objectId]?.n??null}));return{actual:chart.dt,expected,error:chart.dtError};});
+      assert.deepEqual(objectHistory.actual,objectHistory.expected,'object history cooperative fallback equals worker sampling');assert.equal(objectHistory.error,null);
       await fallback.close();
     }
     report.errors=errors;assert.deepEqual(errors,[]);report.result='PASS';fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
