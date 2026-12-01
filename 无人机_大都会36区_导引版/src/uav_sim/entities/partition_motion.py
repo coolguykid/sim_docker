@@ -99,6 +99,31 @@ def node_position(graph, node_id, lane):
     return node.position
 
 
+def _ramp_exit_lane_count(edge, route, route_index, graph):
+    count = int(edge.lane_count)
+    for next_id in route[route_index + 1 :]:
+        next_edge = graph.edges.get(next_id)
+        if next_edge is None:
+            break
+        if next_edge.kind == "FLY":
+            return max(1, int(next_edge.lane_count))
+        if next_edge.kind not in ("RAMP", "BOUNDARY"):
+            break
+    return max(1, count)
+
+
+def _exits_ramp_to_pipe(edge, node, route, next_route_index, graph):
+    if edge.ramp_id is None:
+        return False
+    if node.pipe_id is not None:
+        return True
+    if next_route_index < len(route):
+        next_edge = graph.edges.get(route[next_route_index])
+        if next_edge is not None and next_edge.kind != "RAMP":
+            return True
+    return True
+
+
 def advance(state, graph, acceleration, now, dt, next_region=None):
     """Pure candidate step. Maps may be requested at physical boundary events.
 
@@ -152,7 +177,8 @@ def advance(state, graph, acceleration, now, dt, next_region=None):
             if edge.kind == "RAMP" and s.transit_ramp != edge.ramp_id:
                 s.transit_ramp = edge.ramp_id
                 s.entry_lane = s.lane_id
-                s.exit_lane = min(s.goal.lane_id, edge.lane_count - 1)
+                exit_lanes = _ramp_exit_lane_count(edge, s.route, s.route_index, graph)
+                s.exit_lane = min(s.goal.lane_id, exit_lanes - 1)
         a, b = endpoints(edge, s, graph)
         vector = sub(b, a)
         length = norm(vector)
@@ -199,7 +225,7 @@ def advance(state, graph, acceleration, now, dt, next_region=None):
             # GOAL_APPROACH has already flown the continuous lateral geometry.
             # Updating the lane label here does not change the actual position.
             s.lane_id = int(terminal.get("lane_id", 0))
-        if edge.ramp_id is not None and node.pipe_id is not None:
+        if _exits_ramp_to_pipe(edge, node, s.route, s.route_index, graph):
             s.lane_id = s.exit_lane
             s.transit_ramp = None
         if node.region_id != s.region_id:

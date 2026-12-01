@@ -19,7 +19,8 @@ COPY ["*36*/src/uav_sim", "/opt/uav_sim_src/uav_sim"]
 COPY ["*/airway", "/opt/airway_capacity/airway"]
 COPY region_image/entrypoint.sh /usr/local/bin/region-dt-entrypoint
 COPY region_image/import_region_data.sh /usr/local/bin/region-dt-import-data
-RUN chmod +x /usr/local/bin/region-dt-entrypoint /usr/local/bin/region-dt-import-data
+RUN sed -i 's/\r$//' /usr/local/bin/region-dt-entrypoint /usr/local/bin/region-dt-import-data \
+    && chmod +x /usr/local/bin/region-dt-entrypoint /usr/local/bin/region-dt-import-data
 
 EXPOSE 5432 8080
 ENTRYPOINT ["/usr/local/bin/region-dt-entrypoint"]

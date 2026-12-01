@@ -155,6 +155,20 @@ def _add_outbound_boundaries(region_id, raw_nodes, nodes, edges):
     return transitions
 
 
+def _ramp_side_speed(node, pipe_speeds, ramp_neighbours):
+    """Find the lowest pipe limit at the nearest connected level."""
+    frontier = {node}
+    seen = {node}
+    while frontier:
+        limits = [speed for node in frontier for speed in pipe_speeds.get(node, ())]
+        if limits:
+            return min(limits)
+        frontier = {other for node in frontier
+                    for other in ramp_neighbours.get(node, ())} - seen
+        seen.update(frontier)
+    return None
+
+
 def build_region_topology(region_id, version, network, include_lanes=True):
     """将有效区域数据库拓扑建成导引版区域图和索引。
 
@@ -180,6 +194,7 @@ def build_region_topology(region_id, version, network, include_lanes=True):
     for row in network.get("lanes", ()):
         lanes_by_pipe.setdefault(int(row["pipe_id"]), []).append(dict(row))
     edges, stats, layers = {}, {}, {}
+    incoming_pipe_speeds, outgoing_pipe_speeds = {}, {}
     for row in network["pipes"]:
         if not bool(row.get("is_open", True)):
             continue
@@ -197,19 +212,32 @@ def build_region_topology(region_id, version, network, include_lanes=True):
                         pipe_id=pid, lane_count=count,
                         offsets_start=offsets[0], offsets_end=offsets[1])
         edges[name] = edge
+        incoming_pipe_speeds.setdefault(target, []).append(edge.speed_limit_mps)
+        outgoing_pipe_speeds.setdefault(source, []).append(edge.speed_limit_mps)
         ref = EdgeRef("pipe", pid)
         stats[ref] = StatisticsEdge(edge, row.get("max_capacity", 50))
         layers[name] = int(row.get("layer_id") or 0)
-    for row in network["ramps"]:
-        if not bool(row.get("is_open", True)):
-            continue
+    open_ramps = [row for row in network["ramps"] if bool(row.get("is_open", True))]
+    incoming_ramps, outgoing_ramps = {}, {}
+    for row in open_ramps:
+        source = regional_node_id(row["start_node_id"], region_id)
+        target = regional_node_id(row["end_node_id"], region_id)
+        incoming_ramps.setdefault(target, []).append(source)
+        outgoing_ramps.setdefault(source, []).append(target)
+    for row in open_ramps:
         rid = int(row["ramp_id"])
         source = regional_node_id(row["start_node_id"], region_id)
         target = regional_node_id(row["end_node_id"], region_id)
         start, end = nodes[source].position, nodes[target].position
         name = ramp_edge_id(region_id, rid)
+        limits = (
+            _ramp_side_speed(source, incoming_pipe_speeds, incoming_ramps),
+            _ramp_side_speed(target, outgoing_pipe_speeds, outgoing_ramps),
+        )
+        # A funnel endpoint can have no connected pipe on one side.
+        speed_limit = min((speed for speed in limits if speed is not None), default=15.0)
         edge = RoadEdge(name, source, target, region_id, "RAMP",
-                        float(row.get("length") or math.dist(start, end)), 15.,
+                        float(row.get("length") or math.dist(start, end)), speed_limit,
                         tuple(_point(p) for p in (row.get("ramp_path") or (start, end))),
                         ramp_id=rid, lane_count=max(1, int(row.get("lane_number", 1))))
         edges[name] = edge

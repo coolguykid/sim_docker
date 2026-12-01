@@ -18,7 +18,9 @@ from uav_sim.algorithms.avoidance_features import collision_threshold_for_height
 from uav_sim.algorithms.continuous_safety import (
     Conflict, TrajectoryPiece, _swept_bounds, audit_trajectories, min_distance,
 )
-from uav_sim.entities.partition_motion import PhysicalInvariantError, advance, endpoints
+from uav_sim.entities.partition_motion import (
+    PhysicalInvariantError, _exits_ramp_to_pipe, _ramp_exit_lane_count, advance, endpoints,
+)
 
 
 class InfeasibleSafetyState(RuntimeError):
@@ -32,16 +34,21 @@ class _Prediction:
     acceleration: float
     required_distance: float
     piece_boxes: tuple = ()
+    piece_thresholds: tuple = ()
     bounds_lower: tuple = (0.0, 0.0, 0.0)
     bounds_upper: tuple = (0.0, 0.0, 0.0)
 
 
-def _make_prediction(proposal, profile, acceleration, required_distance):
+def _make_prediction(proposal, profile, acceleration, required_distance, piece_thresholds=()):
     profile = tuple(profile)
     if not profile:
         pos = proposal.state.position
-        return _Prediction(proposal, profile, acceleration, required_distance, (), pos, pos)
+        return _Prediction(proposal, profile, acceleration, required_distance, (), (), pos, pos)
     boxes = tuple(_swept_bounds(p) for p in profile)
+    if not piece_thresholds:
+        piece_thresholds = (required_distance,) * len(profile)
+    else:
+        piece_thresholds = tuple(piece_thresholds)
     low0 = min(b[0][0] for b in boxes)
     low1 = min(b[0][1] for b in boxes)
     low2 = min(b[0][2] for b in boxes)
@@ -50,7 +57,7 @@ def _make_prediction(proposal, profile, acceleration, required_distance):
     high2 = max(b[1][2] for b in boxes)
     return _Prediction(
         proposal, profile, acceleration, required_distance,
-        boxes, (low0, low1, low2), (high0, high1, high2),
+        boxes, piece_thresholds, (low0, low1, low2), (high0, high1, high2),
     )
 
 
@@ -60,42 +67,46 @@ def _fast_pair_conflict(uid_a, pred_a, uid_b, pred_b):
         return None
     req_a = pred_a.required_distance
     req_b = pred_b.required_distance
-    threshold = req_a if req_a >= req_b else req_b
+    max_threshold = req_a if req_a >= req_b else req_b
     la, ua = pred_a.bounds_lower, pred_a.bounds_upper
     lb, ub = pred_b.bounds_lower, pred_b.bounds_upper
     if (
-        la[0] - ub[0] > threshold or lb[0] - ua[0] > threshold
-        or la[1] - ub[1] > threshold or lb[1] - ua[1] > threshold
-        or la[2] - ub[2] > threshold or lb[2] - ua[2] > threshold
+        la[0] - ub[0] > max_threshold or lb[0] - ua[0] > max_threshold
+        or la[1] - ub[1] > max_threshold or lb[1] - ua[1] > max_threshold
+        or la[2] - ub[2] > max_threshold or lb[2] - ua[2] > max_threshold
     ):
         return None
-    tolerance = 16 * math.ulp(max(1.0, threshold))
-    limit = threshold + tolerance
     best_dist = math.inf
     best_time = math.inf
+    best_thresh = max_threshold
     found = False
     prof_b = pred_b.profile
     boxes_b = pred_b.piece_boxes
-    for pa, (pla, pua) in zip(pred_a.profile, pred_a.piece_boxes):
+    thresh_b = pred_b.piece_thresholds
+    for pa, (pla, pua), ta_req in zip(pred_a.profile, pred_a.piece_boxes, pred_a.piece_thresholds):
         ta0, ta1 = pa.t0, pa.t1
-        for pb, (plb, pub) in zip(prof_b, boxes_b):
+        for pb, (plb, pub), tb_req in zip(prof_b, boxes_b, thresh_b):
             if max(ta0, pb.t0) > min(ta1, pb.t1):
                 continue
+            threshold = ta_req if ta_req >= tb_req else tb_req
             if (
                 pla[0] - pub[0] > threshold or plb[0] - pua[0] > threshold
                 or pla[1] - pub[1] > threshold or plb[1] - pua[1] > threshold
                 or pla[2] - pub[2] > threshold or plb[2] - pua[2] > threshold
             ):
                 continue
+            tolerance = 16 * math.ulp(max(1.0, threshold))
+            limit = threshold + tolerance
             distance, time = min_distance(pa, pb)
             if distance <= limit:
                 if not found or (distance, time) < (best_dist, best_time):
                     best_dist = distance
                     best_time = time
+                    best_thresh = threshold
                     found = True
     if not found:
         return None
-    return Conflict(uid_a, uid_b, best_time, best_dist, threshold)
+    return Conflict(uid_a, uid_b, best_time, best_dist, best_thresh)
 
 
 def _fast_fleet_audit(selected):
@@ -169,18 +180,29 @@ class RegionalControl:
             raise ValueError('minimum distance must be finite and nonnegative')
         return value + self.safety_margin_m
 
-    def _profile_distance(self, uid, uav, profile):
-        value = self._distance(uid, uav)
-        if self.min_distance_m is not None:
-            return value
-        # Reserve the increased height separation before the part of a ramp
-        # actually reachable by this step and its braking continuation.  A
-        # distant high destination must not reduce current low-lane capacity.
+    def _piece_thresholds(self, uid, uav, profile):
+        base = self._distance(uid, uav)
+        if self.min_distance_m is not None or not profile:
+            return (base,) * len(profile), base
+        res = []
+        max_val = base
         for piece in profile:
-            for height in (piece.position0[2], piece.position_at(piece.t1)[2]):
-                layer = math.ceil((height-1e-7) / 100.) * 100.
-                value = max(value, collision_threshold_for_height(layer) + self.safety_margin_m)
-        return value
+            h0 = piece.position0[2]
+            h1 = piece.position_at(piece.t1)[2]
+            l0 = int(math.ceil((h0 - 1e-7) / 100.) * 100.)
+            l1 = int(math.ceil((h1 - 1e-7) / 100.) * 100.)
+            val = max(
+                collision_threshold_for_height(l0) + self.safety_margin_m,
+                collision_threshold_for_height(l1) + self.safety_margin_m,
+            )
+            if l0 != l1:
+                low, high = (l0, l1) if l0 < l1 else (l1, l0)
+                for layer in range(low, high + 100, 100):
+                    val = max(val, collision_threshold_for_height(layer) + self.safety_margin_m)
+            res.append(val)
+            if val > max_val:
+                max_val = val
+        return tuple(res), max_val
 
     @staticmethod
     def _priority(uid, uav):
@@ -197,15 +219,22 @@ class RegionalControl:
         """Known forward lane geometry, used only at an actual pair conflict."""
         state = replace(state)
         result = []
-        for index, edge_id in enumerate(state.route[state.route_index:]):
+        route = state.route
+        base_idx = state.route_index
+        # Limit lookahead to the immediate active and upcoming conflict edges
+        for offset, edge_id in enumerate(route[base_idx : base_idx + 3]):
             edge = self.graph.edges[edge_id]
+            idx = base_idx + offset
             if edge.kind == 'RAMP' and state.transit_ramp != edge.ramp_id:
                 state.transit_ramp = edge.ramp_id
                 state.entry_lane = state.lane_id
-                state.exit_lane = min(state.goal.lane_id, edge.lane_count - 1)
+                exit_lanes = _ramp_exit_lane_count(edge, route, idx, self.graph)
+                state.exit_lane = min(state.goal.lane_id, exit_lanes - 1)
             a, b = endpoints(edge, state, self.graph)
-            result.append((state.position if index == 0 else a, b))
-            if edge.ramp_id is not None and self.graph.nodes[edge.target].pipe_id is not None:
+            seg_start = state.position if offset == 0 else a
+            result.append((seg_start, b))
+            node = self.graph.nodes[edge.target]
+            if _exits_ramp_to_pipe(edge, node, route, idx + 1, self.graph):
                 state.lane_id = state.exit_lane
                 state.transit_ramp = None
         return result
@@ -237,7 +266,7 @@ class RegionalControl:
     def _order_pair(self, pair, fleet, cold, same_lane_positions):
         """Return (loser, winner, is_following) so trailing or entering aircraft yield first."""
         uid_a, uid_b = pair
-        # 1. Exact same-lane following order
+        # 1. Exact same-lane or same-ramp following order
         for positions in same_lane_positions:
             if uid_a in positions and uid_b in positions:
                 if positions[uid_a] <= positions[uid_b]:
@@ -254,7 +283,7 @@ class RegionalControl:
         edge_a = self._active_edge_id(state_a)
         edge_b = self._active_edge_id(state_b)
 
-        # 3. Same physical edge (including adjacent lanes within 3D separation threshold)
+        # 3. Same physical edge (including adjacent lanes or shared ramp within 3D separation threshold)
         if edge_a and edge_a == edge_b and abs(state_a.progress - state_b.progress) > 1e-4:
             if state_a.progress < state_b.progress:
                 return uid_a, uid_b, True
@@ -264,11 +293,32 @@ class RegionalControl:
         upcoming_a = state_a.route[state_a.route_index + 1 : state_a.route_index + 5]
         upcoming_b = state_b.route[state_b.route_index + 1 : state_b.route_index + 5]
         if edge_b and edge_b in upcoming_a and edge_a not in upcoming_b:
-            return uid_a, uid_b, True
+            ea = self.graph.edges.get(edge_a)
+            eb = self.graph.edges.get(edge_b)
+            is_fol = not (ea is not None and eb is not None and ea.kind != eb.kind)
+            return uid_a, uid_b, is_fol
         if edge_a and edge_a in upcoming_b and edge_b not in upcoming_a:
-            return uid_b, uid_a, True
+            ea = self.graph.edges.get(edge_a)
+            eb = self.graph.edges.get(edge_b)
+            is_fol = not (ea is not None and eb is not None and ea.kind != eb.kind)
+            return uid_b, uid_a, is_fol
 
-        # 5. General priority fallback (older spawn_turn / smaller UID wins)
+        # 5. Converging onto the same target node or sharing the immediate next edge:
+        #    The aircraft closer to the merge node (smaller remaining distance on current edge)
+        #    clears the merge junction first; the farther aircraft yields outside the leader's
+        #    forward corridor (is_following=False so corridor clearance is enforced).
+        if edge_a in self.graph.edges and edge_b in self.graph.edges:
+            ea = self.graph.edges[edge_a]
+            eb = self.graph.edges[edge_b]
+            if ea.target == eb.target or (upcoming_a and upcoming_b and upcoming_a[0] == upcoming_b[0]):
+                rem_a = max(0.0, ea.length_m - state_a.progress)
+                rem_b = max(0.0, eb.length_m - state_b.progress)
+                if abs(rem_a - rem_b) > 1.0:
+                    if rem_a < rem_b:
+                        return uid_b, uid_a, False
+                    return uid_a, uid_b, False
+
+        # 6. General priority fallback (older spawn_turn / smaller UID wins)
         loser, winner = sorted(pair, key=lambda uid: self._priority(uid, fleet[uid]), reverse=True)
         return loser, winner, False
 
@@ -344,9 +394,9 @@ class RegionalControl:
                         covered = profile[-1].t1 if profile else now
                         if covered < end_time:
                             profile.append(self._stationary(uid, covered, end_time, braking.state.position))
+                piece_thresh, max_req = self._piece_thresholds(uid, fleet[uid], profile)
                 result = _make_prediction(
-                    proposed, profile, acceleration,
-                    self._profile_distance(uid, fleet[uid], profile))
+                    proposed, profile, acceleration, max_req, piece_thresh)
             except PhysicalInvariantError:
                 result = None
             cache[key] = result
@@ -460,44 +510,93 @@ class RegionalControl:
                 raise InfeasibleSafetyState('Infeasible braking certificate for airborne UAV %r' % (uid,))
             predictions[uid] = prediction
 
+        def edge_max_threshold(edge):
+            if self.min_distance_m is not None or not edge.points:
+                return 0.0
+            h0, h1 = edge.points[0][2], edge.points[-1][2]
+            l0 = int(math.ceil((h0 - 1e-7) / 100.) * 100.)
+            l1 = int(math.ceil((h1 - 1e-7) / 100.) * 100.)
+            low, high = (l0, l1) if l0 < l1 else (l1, l0)
+            val = 0.0
+            for layer in range(low, high + 100, 100):
+                val = max(val, collision_threshold_for_height(layer) + self.safety_margin_m)
+            # In database topologies, single-channel ramps can turn back sharply
+            # (dot < 0) into/out of multi-lane pipes with 12m lateral offsets.
+            # Reserve 2.25x the layer separation along the ramp so trailing aircraft
+            # on the ramp remain outside the leading aircraft's 3D turn-back envelope.
+            if edge.kind == 'RAMP' and self.graph.nodes[edge.source].pipe_id is None:
+                val = max(val * 2.25, val + 25.0)
+            return val
+
         # An index gives following traffic a stopping-distance bound before
-        # the general crossing/ramp audit.  Support both synthetic node.pipe_id
-        # and database edge.pipe_id topologies.
+        # the general crossing/ramp audit.  Include FLY lanes, RAMP edges, and
+        # cross-junction virtual merge/diverge queues so converging traffic yields
+        # before wedging inside the 30m junction sphere.
         lane_index = defaultdict(list)
+        lane_extra_sep = defaultdict(float)
         for uid in predictions:
             state = fleet[uid]._road_state
-            if state.transit_ramp is not None:
-                continue
             edge_id = self._active_edge_id(state)
             if not edge_id or edge_id not in self.graph.edges:
                 continue
             edge = self.graph.edges[edge_id]
-            if edge.kind != 'FLY':
-                continue
-            node = self.graph.nodes[state.node_id]
-            if node.pipe_id is not None:
-                lane_key = ('pipe', node.pipe_id, state.lane_id)
-                longitudinal = float(node.distance_m or 0.) + state.progress
-            else:
-                lane_key = ('edge', edge.edge_id, state.lane_id)
+            rem = max(0.0, float(edge.length_m) - float(state.progress))
+            if edge.kind == 'RAMP':
+                lane_key = ('ramp', edge.edge_id)
                 longitudinal = float(state.progress)
-            lane_index[lane_key].append((longitudinal, uid))
+                lane_index[lane_key].append((longitudinal, uid))
+                lane_extra_sep[lane_key] = max(lane_extra_sep[lane_key], edge_max_threshold(edge))
+                if float(state.progress) <= 150.0:
+                    entry_key = ('ramp_entry', edge.edge_id)
+                    lane_index[entry_key].append((float(state.progress), uid))
+                    lane_extra_sep[entry_key] = max(lane_extra_sep[entry_key], edge_max_threshold(edge))
+            elif state.transit_ramp is None and edge.kind == 'FLY':
+                node = self.graph.nodes[state.node_id]
+                if node.pipe_id is not None:
+                    lane_key = ('pipe', node.pipe_id, state.lane_id)
+                    longitudinal = float(node.distance_m or 0.) + state.progress
+                else:
+                    lane_key = ('edge', edge.edge_id, state.lane_id)
+                    longitudinal = float(state.progress)
+                lane_index[lane_key].append((longitudinal, uid))
+                lane_extra_sep[lane_key] = max(lane_extra_sep[lane_key], edge_max_threshold(edge))
+
+            # Cross-edge junction queues (only on database topologies where node.pipe_id is None)
+            if self.graph.nodes[state.node_id].pipe_id is None:
+                if rem <= 250.0 and state.route_index + 1 < len(state.route):
+                    next_id = state.route[state.route_index + 1]
+                    next_edge = self.graph.edges.get(next_id)
+                    if next_edge is not None and next_edge.kind == 'RAMP':
+                        entry_key = ('ramp_entry', next_edge.edge_id)
+                        lane_index[entry_key].append((-rem, uid))
+                        lane_extra_sep[entry_key] = max(
+                            lane_extra_sep[entry_key],
+                            edge_max_threshold(edge),
+                            edge_max_threshold(next_edge),
+                        )
 
         same_lane_positions = []
-        for indexed in lane_index.values():
+        for lane_key, indexed in lane_index.items():
             if len(indexed) < 2:
                 continue
-            indexed.sort(key=lambda row: row[0])
+            indexed.sort(key=lambda row: (row[0], self._priority(row[1], fleet[row[1]])))
             same_lane_positions.append({uid: pos for pos, uid in indexed})
+            extra_sep = lane_extra_sep.get(lane_key, 0.0)
             # Resolve from the front backward, so a platoon may accelerate
             # together against its selected common-dt braking certificate.
             for (rear_pos, rear), (front_pos, front) in reversed(list(zip(indexed, indexed[1:]))):
+                if rear == front:
+                    continue
                 front_state = fleet[front]._road_state
                 front_candidate = predictions[front].proposal.state
                 front_budget = (math.dist(front_state.position, front_candidate.position) +
                                 front_candidate.speed ** 2 / (2 * bounds[front][1]))
-                budget = (front_pos - rear_pos - max(predictions[rear].required_distance, predictions[front].required_distance) +
-                          front_budget)
+                req_sep = max(
+                    predictions[rear].required_distance,
+                    predictions[front].required_distance,
+                    extra_sep,
+                )
+                budget = (front_pos - rear_pos - req_sep + front_budget)
                 rear_state = fleet[rear]._road_state
                 def follows(candidate):
                     moved = math.dist(rear_state.position, candidate.proposal.state.position)
@@ -517,6 +616,53 @@ class RegionalControl:
                     predictions[rear] = limited
                     metrics['following_bound_count'] += 1
 
+        # Pre-emptive merge-node yield: when a ramp aircraft is within 75m of a
+        # merge node N (where a ramp joins a main pipe), any main-pipe aircraft
+        # still farther from N than the ramp aircraft must keep its braking stop
+        # at least req_sep + 25m before N so it never traps the ramp aircraft at N.
+        merge_ramps_by_node = defaultdict(list)
+        merge_pipes_by_node = defaultdict(list)
+        for uid in predictions:
+            state = fleet[uid]._road_state
+            if self.graph.nodes[state.node_id].pipe_id is not None:
+                continue
+            edge_id = self._active_edge_id(state)
+            if not edge_id or edge_id not in self.graph.edges:
+                continue
+            edge = self.graph.edges[edge_id]
+            rem = max(0.0, float(edge.length_m) - float(state.progress))
+            if edge.kind == 'RAMP' and rem <= 75.0:
+                merge_ramps_by_node[edge.target].append((rem, uid, edge))
+            elif edge.kind == 'FLY' and rem <= 250.0:
+                merge_pipes_by_node[edge.target].append((rem, uid, edge))
+
+        for node_id, ramp_list in merge_ramps_by_node.items():
+            pipe_list = merge_pipes_by_node.get(node_id)
+            if not pipe_list:
+                continue
+            ramp_list.sort(key=lambda item: item[0])
+            closest_ramp_rem, ramp_uid, ramp_edge = ramp_list[0]
+            ramp_req = predictions[ramp_uid].required_distance
+            for pipe_rem, pipe_uid, pipe_edge in pipe_list:
+                if pipe_rem < closest_ramp_rem - 25.0:
+                    continue
+                req_sep = max(ramp_req, predictions[pipe_uid].required_distance) + 35.0
+                if pipe_rem <= req_sep:
+                    continue
+                max_move = pipe_rem - req_sep
+                pipe_state = fleet[pipe_uid]._road_state
+                def holds_before_merge(candidate):
+                    if candidate.proposal.state.edge_id != pipe_edge.edge_id:
+                        return False
+                    moved = float(candidate.proposal.state.progress) - float(pipe_state.progress)
+                    return moved + candidate.proposal.state.speed ** 2 / (2 * bounds[pipe_uid][1]) <= max_move
+                if holds_before_merge(predictions[pipe_uid]):
+                    continue
+                limited = highest_feasible(pipe_uid, predictions[pipe_uid].acceleration, holds_before_merge, steps=6)
+                if limited is not None and limited.acceleration < predictions[pipe_uid].acceleration:
+                    predictions[pipe_uid] = limited
+                    metrics['following_bound_count'] += 1
+
         def audit(selected):
             metrics['audit_count'] += 1
             return _fast_fleet_audit(selected)
@@ -529,18 +675,33 @@ class RegionalControl:
             upper = original.acceleration
             corridor = get_corridor(other) if require_corridor_clearance else ()
             other_pred = predictions[other]
+            uid_start = fleet[uid]._road_state.position
+            initial_clearance = (
+                min(self._point_segment_distance(uid_start, a, b) for a, b in corridor)
+                if corridor else math.inf
+            )
 
             def permits_priority_passage(candidate):
                 if not require_corridor_clearance or candidate.proposal.state.status == 'ARRIVED':
                     return True
                 point = candidate.profile[-1].position_at(candidate.profile[-1].t1)
                 clearance = max(candidate.required_distance, other_pred.required_distance)
-                return all(self._point_segment_distance(point, a, b) > clearance for a, b in corridor)
+                dist = min(self._point_segment_distance(point, a, b) for a, b in corridor)
+                if dist + 1e-4 >= clearance:
+                    return True
+                # If uid is already inside other's corridor sphere and stops no closer
+                # to the corridor than its current position (or increases separation),
+                # allow it to brake instead of rejecting valid braking trajectories.
+                return initial_clearance <= clearance and dist >= initial_clearance - 1e-6
 
             # A crossing need not be monotone in acceleration: intermediate
             # timing can be safe even when both endpoint choices conflict.
-            for index in range(1, 9):
-                acceleration = original.acceleration + (low - original.acceleration) * index / 8
+            # Include fine fractions near low so stationary aircraft at a
+            # conflict boundary can creep forward safely when full acceleration
+            # would overshoot.
+            fractions = (1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 15/16, 31/32, 63/64, 1.0)
+            for frac in fractions:
+                acceleration = original.acceleration + (low - original.acceleration) * frac
                 trial = predict(uid, acceleration)
                 if trial is not None and pair_safe(trial, other_pred) and permits_priority_passage(trial):
                     best, lower = trial, acceleration
@@ -559,11 +720,24 @@ class RegionalControl:
             """Find highest safe acceleration for moving_uid against a fixed partner prediction."""
             high = predictions[moving_uid].acceleration
             low = -bounds[moving_uid][1]
-            for index in range(0, 9):
-                acc = high + (low - high) * index / 8
+            fractions = (0.0, 1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 15/16, 31/32, 63/64, 1.0)
+            upper = high
+            for frac in fractions:
+                acc = high + (low - high) * frac
                 trial = predict(moving_uid, acc)
                 if trial is not None and pair_safe(trial, fixed_pred):
-                    return trial
+                    if frac == 0.0:
+                        return trial
+                    best, lower = trial, acc
+                    for _ in range(4):
+                        middle = (lower + upper) * 0.5
+                        cand = predict(moving_uid, middle)
+                        if cand is not None and pair_safe(cand, fixed_pred):
+                            best, lower = cand, middle
+                        else:
+                            upper = middle
+                    return best
+                upper = acc
             return None
 
         # Build initial conflict table once, then update incrementally per modified UAV.
@@ -674,12 +848,7 @@ class RegionalControl:
                     # Try full brake on loser while finding compatible acceleration for winner
                     brake_loser = predict(loser, -bounds[loser][1])
                     brake_winner = predict(winner, -bounds[winner][1])
-                    if brake_loser is not None and brake_winner is not None and pair_safe(brake_loser, brake_winner):
-                        partner_w = search_partner_with_fixed(winner, brake_loser)
-                        predictions[loser] = brake_loser
-                        predictions[winner] = partner_w if partner_w is not None else brake_winner
-                        changed_uids = [loser, winner]
-                    elif brake_loser is not None:
+                    if brake_loser is not None:
                         partner_w = search_partner_with_fixed(winner, brake_loser)
                         if partner_w is not None:
                             predictions[loser] = brake_loser
@@ -691,6 +860,10 @@ class RegionalControl:
                             predictions[winner] = brake_winner
                             predictions[loser] = partner_l
                             changed_uids = [loser, winner]
+                    if not changed_uids and brake_loser is not None and brake_winner is not None and pair_safe(brake_loser, brake_winner):
+                        predictions[loser] = brake_loser
+                        predictions[winner] = brake_winner
+                        changed_uids = [loser, winner]
                     if not changed_uids:
                         raise InfeasibleSafetyState(
                             'Infeasible airborne separation/braking certificate for UAVs %r and %r' % pair)
