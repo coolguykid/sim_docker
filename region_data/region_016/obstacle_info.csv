@@ -1,0 +1,2 @@
+region_id,version_id,obstacle_id,name,region_ids,center_pos,half_extents,height,clearance,fade_top,yaw_deg,bypass_sign,affected_layers,model_name,model_sha256
+16,1,1,第三层塔楼,{16},"{3260.5,2772.7273,0.0}","{112.5,93.75}",650.8,18.0,699.0,0.0,1,"{1,2,3}",ScenicTower.obj,be3d7c5a797588026e8696605f290860e371af1aa68f3fbdbfd1af5032795d42

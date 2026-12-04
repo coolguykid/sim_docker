@@ -102,8 +102,9 @@ async def drive_attempt(record):
         step_wall_seconds = []
         handoff_wall_total = 0.0
         event_substep_total = 0
-        batch_enabled = os.environ.get('SIM_FRAME_BATCH') == '1'
-        fallback_frames = 0
+        fixed_exchange = os.environ.get('SIM_FRAME_BATCH') == '1'
+        exchange_interval = 0.2
+        exchange_delay_total = exchange_delay_max = 0.0
         event_substeps_per_frame = []
         epsilon = 1e-8
 
@@ -155,37 +156,32 @@ async def drive_attempt(record):
             frame_end = frame_start + dt
             cursor = frame_start
             frame_substeps = 0
-            if batch_enabled:
-                ids = record["expected_region_ids"]
-                batches = await asyncio.gather(*[
-                    _post(endpoint(region_id, "batch/prepare"), {
-                        "frame_index": step_index, "start": frame_start, "end": frame_end,
-                    }) for region_id in ids
-                ])
-                inboxes = {region_id: [] for region_id in ids}
-                for batch in batches:
-                    for event in batch["events"]:
-                        inboxes[int(event["to_region"])].append(event)
-                applied = await asyncio.gather(*[
-                    _post(endpoint(region_id, "batch/apply"), {
-                        "frame_index": step_index, "end": frame_end,
-                        "events": sorted(inboxes[region_id], key=lambda event: (
-                            event["crossing_time"], event["from_region"])),
-                        "expected": batch["events"],
-                    }) for region_id, batch in zip(ids, batches)
-                ])
-                if all(result["matches"] for result in applied):
-                    cursor = frame_end
-                    for batch in batches:
-                        for event in batch["events"]:
+            inboxes = {rid: [] for rid in record["expected_region_ids"]}
+            if fixed_exchange:
+                tick = 0
+                while cursor < frame_end - epsilon:
+                    tick += 1
+                    deadline = min(frame_end, frame_start + tick * exchange_interval)
+                    exchanged = await asyncio.gather(*[
+                        _post(endpoint(rid, "events/exchange"), {
+                            "frame_index": step_index, "start": cursor,
+                            "end": deadline, "events": inboxes[rid],
+                        }) for rid in inboxes
+                    ])
+                    inboxes = {rid: [] for rid in inboxes}
+                    for result in exchanged:
+                        for event in result["outbound_handoffs"]:
+                            delay = max(0.0, deadline - float(event["crossing_time"]))
+                            exchange_delay_total += delay
+                            exchange_delay_max = max(exchange_delay_max, delay)
+                            event["admission_time"] = deadline
+                            inboxes[int(event["to_region"])].append(event)
                             pair = "{}->{}".format(event["from_region"], event["to_region"])
                             record["handoff_pairs"][pair] = record["handoff_pairs"].get(pair, 0) + 1
                             record["handoff_count"] += 1
-                else:
-                    await asyncio.gather(*[
-                        _post(endpoint(region_id, "batch/rollback"), {}) for region_id in ids
-                    ])
-                    fallback_frames += 1
+                    cursor = deadline
+                    frame_substeps += 1
+                    event_substep_total += 1
             while cursor < frame_end - epsilon:
                 remaining = frame_end - cursor
                 prepared = await asyncio.gather(*[
@@ -228,6 +224,7 @@ async def drive_attempt(record):
                 _post(endpoint(region_id, "events/frame"), {
                     "frame_index": step_index,
                     "frame_time": frame_end,
+                    "events": inboxes[region_id],
                 }) for region_id in record["expected_region_ids"]
             ])
             event_substeps_per_frame.append(frame_substeps)
@@ -244,8 +241,11 @@ async def drive_attempt(record):
                 "frame_wall_seconds_p95": percentile(0.95),
                 "frame_wall_seconds_max": ordered[-1],
                 "handoff_relay_wall_seconds_total": handoff_wall_total,
-                "scheduler": "frame_batch" if os.getenv("SIM_FRAME_BATCH") == "1" else "strict_event_barrier",
-                "batch_fallback_frames": fallback_frames,
+                "scheduler": "fixed_exchange" if os.getenv("SIM_FRAME_BATCH") == "1" else "strict_event_barrier",
+                "handoff_exchange_interval_s": exchange_interval if fixed_exchange else None,
+                "handoff_exchange_delay_max_s": exchange_delay_max if fixed_exchange else None,
+                "handoff_exchange_delay_average_s": (
+                    exchange_delay_total / max(1, record["handoff_count"]) if fixed_exchange else None),
                 "event_substep_count": event_substep_total,
                 "event_substeps_per_frame_average": (
                     sum(event_substeps_per_frame) /
@@ -324,7 +324,7 @@ def health():
     return {
         "status": "ready",
         "role": "strict-event-barrier-and-handoff-relay",
-        "scheduler": "frame_batch" if os.getenv("SIM_FRAME_BATCH") == "1" else "strict_event_barrier",
+        "scheduler": "fixed_exchange" if os.getenv("SIM_FRAME_BATCH") == "1" else "strict_event_barrier",
         "region_transport": "http/1.1-keep-alive",
         "max_connections": HTTP_MAX_CONNECTIONS,
         "max_keepalive_connections": HTTP_MAX_KEEPALIVE_CONNECTIONS,

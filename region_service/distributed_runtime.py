@@ -120,31 +120,16 @@ def commit_substep(run_id, attempt_id, prepare_token, advance_to):
         return session.commit_substep(prepare_token, advance_to)
 
 
-def batch_frame(run_id, attempt_id, phase, payload):
-    """将批量帧请求分派至准备、应用或回滚阶段。
-
-    输入
-        run_id：仿真运行标识。
-        attempt_id：同一运行的尝试编号。
-        phase：批量帧操作阶段，取 prepare、apply 或 rollback。
-        payload：请求、登记信息或阶段数据字典，字段由对应接口约定。
-    输出
-        对应阶段的区域结果。
-    """
+def exchange_fixed_interval(run_id, attempt_id, payload):
+    """Apply the inbox and advance the local session in one request."""
     with _lock:
         session = _sessions[_key(run_id, attempt_id)]
-        if phase == "prepare":
-            return session.prepare_batch_frame(
-                int(payload["frame_index"]), float(payload["start"]), float(payload["end"]))
-        if phase == "apply":
-            return session.apply_batch_frame(
-                int(payload["frame_index"]), float(payload["end"]),
-                payload["events"], payload["expected"])
-        if phase == "rollback":
-            return session.discard_batch_frame(rollback=True)
-        raise ValueError("unknown batch frame phase")
+        return session.exchange_fixed_interval(
+            int(payload["frame_index"]), float(payload["start"]),
+            float(payload["end"]), payload["events"])
 
-def finish_frame(run_id, attempt_id, frame_index, frame_time):
+
+def finish_frame(run_id, attempt_id, frame_index, frame_time, events=()):
     """在锁保护下通知区域会话结算指定帧。
 
     输入
@@ -159,6 +144,7 @@ def finish_frame(run_id, attempt_id, frame_index, frame_time):
         session = _sessions.get(_key(run_id, attempt_id))
         if session is None:
             raise KeyError("regional attempt is not initialized")
+        session.queue_handoffs(events)
         frame = session.finish_frame(frame_index, frame_time)
         if frame["statistics_emitted"]:
             policy, consecutive = _congestion[_key(run_id, attempt_id)]
@@ -200,20 +186,11 @@ def get_result(run_id, attempt_id):
         return None if session is None else session.result()
 
 
-def finalize(run_id, attempt_id):
-    """从注册表移除区域会话并关闭运行资源。
-
-    输入
-        run_id：仿真运行标识。
-        attempt_id：同一运行的尝试编号。
-    输出
-        关闭前取得的区域结果。
-    """
+def close_session(run_id, attempt_id):
+    """移除区域会话和拥堵状态，关闭运行资源。允许重复调用。"""
+    key = _key(run_id, attempt_id)
     with _lock:
-        session = _sessions.pop(_key(run_id, attempt_id), None)
-        _congestion.pop(_key(run_id, attempt_id), None)
-        if session is None:
-            raise KeyError("regional attempt is not initialized")
-        result = session.result()
-        session.close()
-        return result
+        session = _sessions.pop(key, None)
+        _congestion.pop(key, None)
+        if session is not None:
+            session.close()

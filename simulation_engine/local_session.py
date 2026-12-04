@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from collections import deque
-from copy import copy
 from dataclasses import replace
+import math
 from types import SimpleNamespace
 
 from uav_sim.algorithms.conflict_zone_control import ConflictZoneControl
@@ -13,8 +13,9 @@ from uav_sim.entities.partition_motion import RoadState
 
 from .csv_output import RegionalCsvOutput
 from .routing_planning_input_adapter import (
-    build_region_topology, edge_ref, graph_from_dict, guidance_penalties,
-    overlay_local_region, pipe_edge_id, ramp_edge_id, regional_node_id)
+    build_region_topology, edge_ref, graph_from_dict, guidance_penalties, install_pipe_goals,
+    mission_pipe_goal, overlay_local_region, pipe_edge_id, pipe_goal_node_id, ramp_edge_id,
+    regional_node_id, segment_lane_length)
 from .delivered_uav import DeliveredUAV
 from .statistics import EdgeStatisticsTracker, FixedIntervalEdgeStatisticsTracker
 
@@ -42,15 +43,21 @@ class LocalSimulationSession:
         self.dt = float(config.get("step_seconds", 1.0))
         if self.dt <= 0:
             raise ValueError("step_seconds must be positive")
-        (self.graph, self.statistics_env, self.node_external_ids,
-         self.layer_by_edge) = build_region_topology(
-            self.region_id, int(config["topology_version"]), config["network"])
         supplied_global = config.get("global_routing_graph")
         if supplied_global is None:
             raise ValueError("complete centralized_regional requires global_routing_graph")
         self.global_graph = (supplied_global if hasattr(supplied_global, "edges")
                              else graph_from_dict(supplied_global))
+        (self.graph, self.statistics_env, self.node_external_ids,
+         self.layer_by_edge) = build_region_topology(
+            self.region_id, int(config["topology_version"]), config["network"],
+            external_ramp_exits=self.global_graph.metadata.get("ramp_exit_attachments"))
         overlay_local_region(self.global_graph, self.graph, self.region_id, self.node_external_ids)
+        pipe_goals = {tuple(spec) for spec in self.global_graph.metadata.get("pipe_goal_requests", ())}
+        pipe_goals.update(spec for mission in config.get("uavs", ())
+                          if (spec := mission_pipe_goal(mission)) is not None)
+        install_pipe_goals(self.global_graph, pipe_goals)
+        install_pipe_goals(self.graph, (spec for spec in pipe_goals if spec[0] == self.region_id))
         penalties = guidance_penalties(
             self.global_graph,
             config.get("global_guidance_transfers", ()),
@@ -156,6 +163,14 @@ class LocalSimulationSession:
             raise ValueError("snapshot node has no open outgoing edge")
         return choices[0]
 
+    def _goal_approach_at_entry(self, edge, mission):
+        spec = mission_pipe_goal(mission)
+        if spec and spec[:2] == (self.region_id, edge.pipe_id):
+            approach = self.graph.edges.get(f"{pipe_goal_node_id(spec)}:APPROACH")
+            if approach and approach.source == edge.source:
+                return approach
+        return edge
+
     def _insert_initial(self, mission):
         """建立初始无人机、登记任务及移交代数，并进行路径规划。
 
@@ -165,14 +180,26 @@ class LocalSimulationSession:
             None。
         """
         edge_id = self._initial_edge(mission)
+        distance = max(0.0, float(mission.get("distance_on_edge") or 0))
+        segments = self.graph.metadata["facility_segments"].get(edge_id, ())
+        offsets = self.graph.metadata["segment_offsets"]
+        for segment_id in segments:
+            if offsets[segment_id] > distance:
+                break
+            edge_id = segment_id
+        distance -= offsets.get(edge_id, 0.0)
         edge = self.graph.edges[edge_id]
-        distance = max(0.0, min(float(mission.get("distance_on_edge") or 0), edge.length_m))
+        if distance == 0.0:
+            edge = self._goal_approach_at_entry(edge, mission)
+            edge_id = edge.edge_id
+        distance = min(distance, edge.length_m)
         lane = max(0, min(int(mission.get("lane_id") or 0), edge.lane_count - 1))
         state = RoadState(
             int(mission["uav_id"]), edge.source, self.region_id, lane,
             self._lane_position(edge, lane, distance), None,
             speed=float(mission.get("speed") or 0), status="WAITING",
-            route=(edge_id,), progress=distance, edge_id=edge_id,
+            route=(edge_id,), progress=(distance * segment_lane_length(edge, lane) / edge.length_m
+                                         if segments else distance), edge_id=edge_id,
             visited_regions=(self.region_id,),
             last_acceleration=float(mission.get("acceleration") or 0))
         uav = DeliveredUAV(
@@ -214,7 +241,7 @@ class LocalSimulationSession:
         """
         accepted, new_ids = [], []
         for event_id, event in list(self.pending_handoffs.items()):
-            if float(event["crossing_time"]) > self.time + 1e-9:
+            if float(event.get("admission_time", event["crossing_time"])) > self.time + 1e-9:
                 continue
             payload = event["payload"]
             node_id = regional_node_id(event["boundary_node_id"], self.region_id)
@@ -223,13 +250,20 @@ class LocalSimulationSession:
             layer = int(payload.get("target_layer", 0))
             matching = [eid for eid in choices if self.layer_by_edge.get(eid) == layer]
             choices = matching or choices
+            lane = int(payload.get("lane_id", 0))
+            if "boundary_position" in payload:
+                choices = [eid for eid in choices
+                           if lane < self.graph.edges[eid].lane_count
+                           and math.dist(self._lane_position(self.graph.edges[eid], lane, 0),
+                                         payload["boundary_position"]) <= 1e-5]
             if not choices:
-                raise ValueError("boundary node has no open target-region edge")
+                raise ValueError(f"boundary node {node_id} has no open target-region edge for lane {lane}")
             edge_id, mission = choices[0], dict(payload["mission"])
-            edge = self.graph.edges[edge_id]
+            edge = self._goal_approach_at_entry(self.graph.edges[edge_id], mission)
+            edge_id = edge.edge_id
             state = RoadState(
-                int(event["uav_id"]), edge.source, self.region_id, 0,
-                self._lane_position(edge, 0, 0), None,
+                int(event["uav_id"]), edge.source, self.region_id, lane,
+                self._lane_position(edge, lane, 0), None,
                 speed=float(event.get("speed") or 0), status="WAITING",
                 route=(edge_id,), edge_id=edge_id,
                 visited_regions=tuple(payload.get("visited_regions", ())) + (self.region_id,),
@@ -328,7 +362,9 @@ class LocalSimulationSession:
             destination_node = int(mission["destination_node_id"])
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("complete mode requires destination_region_id and destination_node_id") from exc
-        target = regional_node_id(destination_node, destination_region)
+        pipe_goal = mission_pipe_goal(mission)
+        target = (pipe_goal_node_id(pipe_goal) if pipe_goal
+                  else regional_node_id(destination_node, destination_region))
         _plan, route = self._route(uav, target)
         last = self.global_graph.edges[route[-1]]
         if last.kind == "BOUNDARY":
@@ -341,11 +377,14 @@ class LocalSimulationSession:
                 boundary_node_id=int(transition["shared_node_id"]),
                 from_region=int(transition["source_region"]),
                 to_region=int(transition["target_region"]),
+                preserve_lane=bool(last.offsets_start),
             )
             self._set_goal(state, last.source, executable)
             self.exit_portals[uav.uav_id] = (portal, int(transition["target_layer"]))
         else:
             self._set_goal(state, target, route)
+            if pipe_goal:
+                state.goal = self.maps.destination(target)
             self.exit_portals.pop(uav.uav_id, None)
 
     def _active_uavs(self):
@@ -390,100 +429,12 @@ class LocalSimulationSession:
             del self.uavs[uid]
         return outbound, outbound_edges
 
-    def prepare_batch_frame(self, frame_index, start, end):
-        """保存可回退的本区帧首状态并预测本帧出境。
-
-        输入
-            frame_index：从零开始的输出帧编号。
-            start：起点坐标或帧开始时刻，依所在函数而定。
-            end：终点坐标或帧结束时刻，依所在函数而定。
-        输出
-            包含候选移交的字典。
-
-        原有说明
-            Checkpoint mutable state before preparing a speculative frame.
-        """
-        if self._prepared_substep is not None or self._certified_frame_plan is not None:
-            raise ValueError("batch must start at a frame boundary")
-        checkpoint = {}
-        for name in (
-            "time", "uavs", "missions", "epochs", "exit_portals", "pending_handoffs",
-            "processed_handoff_ids", "pending_admission_ids", "_completed_substeps",
-            "_prepare_sequence", "_frame_inbound_edges", "_frame_outbound_edges",
-            "event_substeps", "planning_failures",
-        ):
-            checkpoint[name] = copy(getattr(self, name))
-        checkpoint["uavs"] = {uid: copy(uav) for uid, uav in self.uavs.items()}
-        for uav in checkpoint["uavs"].values():
-            uav._road_state = copy(uav._road_state)
-        self._batch_checkpoint = checkpoint
-        self._batch_conflict_owner = self.control.owner
-        self.prepare_substep(frame_index, start, end - start)
-        proposals = self._prepared_substep["proposals"]
-        events = [
-            self._portal_event(uid, proposals[uid].state, end)
-            for uid in self.uavs
-            if uid in self.exit_portals and uid in proposals
-            and proposals[uid].state.status == "ARRIVED"
-        ]
-        return {"events": events}
-
-    def apply_batch_frame(self, frame_index, end, events, expected):
-        """按本区入境和出境时间重放一帧，校验预测移交。
-
-        输入
-            frame_index：从零开始的输出帧编号。
-            end：终点坐标或帧结束时刻，依所在函数而定。
-            events：待处理的事件序列。
-            expected：帧首已预报、供核对的出境事件列表。
-        输出
-            含 matches 标志的结果字典。
-
-        原有说明
-            Replay local crossings and arrivals without publishing any frame.
-        """
+    def exchange_fixed_interval(self, frame_index, start, end, events):
+        """Advance to a scheduled exchange boundary using the certified frame plan."""
         self.queue_handoffs(events)
-        arrivals = iter(sorted(float(event["crossing_time"]) for event in events))
-        next_arrival = next(arrivals, end)
-        outbound = []
-        while self.time < end - 1e-8:
-            while next_arrival < end and next_arrival <= self.time + 1e-9:
-                next_arrival = next(arrivals, end)
-            prepared = self.prepare_substep(frame_index, self.time, end - self.time)
-            crossing = prepared["next_event_time"]
-            deadline = min(end, next_arrival, end if crossing is None else crossing)
-            if abs(deadline - end) <= 1e-8:
-                deadline = end
-            if abs(deadline - self.time) <= 1e-8 and next_arrival > self.time + 1e-9:
-                # Keep a distinct inbound deadline when it is outside admission tolerance.
-                if deadline != next_arrival or crossing is not None and crossing <= self.time + 1e-8:
-                    deadline = self.time
-            previous = self.time
-            result = self.commit_substep(prepared["prepare_token"], deadline)
-            outbound.extend(result["outbound_handoffs"])
-            if any(event not in expected for event in result["outbound_handoffs"]):
-                return {"matches": False}
-            if self.time <= previous and not result["outbound_handoffs"]:
-                return {"matches": False}
-        return {"matches": sorted(outbound, key=lambda e: e["event_id"]) ==
-                sorted(expected, key=lambda e: e["event_id"])}
-
-    def discard_batch_frame(self, rollback):
-        """按标志回滚区域状态或丢弃检查点。
-
-        输入
-            rollback：是否将检查点恢复到帧首。
-        输出
-            空字典。
-        """
-        if rollback:
-            self.__dict__.update(self._batch_checkpoint)
-            self.control.owner = self._batch_conflict_owner
-            self._prepared_substep = None
-            self._certified_frame_plan = None
-        del self._batch_checkpoint
-        del self._batch_conflict_owner
-        return {}
+        frame_end = (frame_index + 1) * self.dt
+        prepared = self.prepare_substep(frame_index, start, frame_end - start)
+        return self.commit_substep(prepared["prepare_token"], end, fixed_exchange=True)
 
     def _portal_event(self, uid, state, frame_end):
         """根据出境飞机的预测状态构造跨区移交载荷。
@@ -498,6 +449,10 @@ class LocalSimulationSession:
         portal, target_layer = self.exit_portals[uid]
         epoch = self.epochs[uid] + 1
         crossing = float(state.arrival_time if state.arrival_time is not None else self.time)
+        payload = {"target_layer": target_layer, "mission": self.missions[uid],
+                   "visited_regions": list(state.visited_regions)}
+        if portal.preserve_lane:
+            payload.update(lane_id=state.lane_id, boundary_position=list(state.position))
         return {
             "event_id": "{}:{}:{}:{}".format(self.run_id, self.attempt_id, uid, epoch),
             "run_id": self.run_id, "attempt_id": self.attempt_id,
@@ -507,8 +462,7 @@ class LocalSimulationSession:
             "crossing_time": crossing,
             "remaining_step_time": max(0.0, float(frame_end) - crossing),
             "speed": state.speed, "acceleration": state.last_acceleration,
-            "payload": {"target_layer": target_layer, "mission": self.missions[uid],
-                        "visited_regions": list(state.visited_regions)},
+            "payload": payload,
         }
 
     def prepare_substep(self, frame_index, sim_time, max_duration):
@@ -626,7 +580,7 @@ class LocalSimulationSession:
         }
         return dict(public)
 
-    def commit_substep(self, prepare_token, advance_to):
+    def commit_substep(self, prepare_token, advance_to, *, fixed_exchange=False):
         """根据准备令牌推进至统一截止时刻并生成出境移交。
 
         输入
@@ -657,6 +611,13 @@ class LocalSimulationSession:
             if next_ev is not None and abs(float(next_ev) - advance_to) <= 1e-8
             else set()
         )
+        if fixed_exchange:
+            due_event_ids = {
+                uid for uid, proposal in proposals.items()
+                if uid in self.exit_portals and proposal.state.status == "ARRIVED"
+                and proposal.state.arrival_time is not None
+                and proposal.state.arrival_time <= advance_to + 1e-8
+            }
         full_horizon = abs(advance_to-horizon_end) <= 1e-8
 
         if duration <= 1e-10 and not full_horizon:
@@ -728,8 +689,6 @@ class LocalSimulationSession:
         self._frame_inbound_edges.extend(inbound_edges)
         self.pending_admission_ids.update(inbound_ids)
         self._certified_frame_plan = None
-        if hasattr(self, '_batch_checkpoint'):
-            self.discard_batch_frame(rollback=False)
         self.step_index += 1
         statistics = self.statistics.observe(
             self.time, self.uavs.values(),
@@ -778,8 +737,6 @@ class LocalSimulationSession:
         outbound, outbound_edges = self._emit_arrived_portals(self.time+self.dt)
 
         self.time += self.dt
-        if hasattr(self, '_batch_checkpoint'):
-            self.discard_batch_frame(rollback=False)
         self.step_index += 1
         statistics = self.statistics.observe(
             self.time, self.uavs.values(), inbound_edges, outbound_edges)
@@ -842,7 +799,7 @@ class LocalSimulationSession:
                           "edge_id": ref.edge_id,
                           "node_id": self.node_external_ids.get(state.node_id, -1),
                           "lane_id": state.lane_id,
-                          "distance_on_edge": state.progress,
+                          "distance_on_edge": uav.pos_1d,
                           "edge_length": edge.length_m, "speed": state.speed,
                           "acceleration": state.last_acceleration,
                           "position": list(state.position)})
@@ -893,5 +850,7 @@ class LocalSimulationSession:
         输出
             None。
         """
-        self.routing_backend.close()
-        self.output.close()
+        try:
+            self.routing_backend.close()
+        finally:
+            self.output.close()

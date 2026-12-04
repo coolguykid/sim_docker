@@ -1,13 +1,12 @@
-# 35 区域分布式区域 DT
+# 36 区域分布式区域 DT
 
-本项目部署 R1–R35 的区域 DT 和一个跨区推演协调器。区域服务维护本地路网和飞行器状态，负责寻路、逐步推演、统计和航路调整。协调器同步推进各区域并转发跨区移交。 [服务编排](compose.yaml) · [区域工作流](region_service/workflow.py) · [协调器](coordinator_service/app.py)
+本项目部署 R1–R36 的区域 DT 和一个跨区推演协调器。区域服务维护本地路网和飞行器状态，负责寻路、逐步推演、统计和航路调整。协调器同步推进各区域并转发跨区移交。 [服务编排](compose.yaml) · [区域工作流](region_service/workflow.py) · [协调器](coordinator_service/app.py)
 
 ## 1. 构建镜像并启动 Docker
 
 在 PowerShell 中进入仓库根目录。需要 Docker Desktop 的 Linux 容器引擎，以及本机 Python。区域服务共用一个镜像，协调器以该镜像为基础，因此先构建区域镜像，再构建协调器。
 
 ```powershell
-cd D:\shuo\sim_docker_1
 docker compose -p sim_docker build region-dt-01
 docker compose -p sim_docker build simulation-coordinator
 docker compose -p sim_docker up -d --force-recreate --wait
@@ -16,7 +15,7 @@ Invoke-RestMethod http://127.0.0.1:18080/health
 Invoke-RestMethod http://127.0.0.1:18101/health
 ```
 
-沿用已有容器的 Compose 项目名。本示例使用 `sim_docker`。区域 HTTP 服务使用宿主机端口 `18101–18135`，协调器使用 `18080`，区域 PostgreSQL 使用 `15431–15465`。首次使用空数据库卷时执行初始化 SQL，随后导入各区域的种子 CSV。重建容器会继续使用已有数据库卷和挂载的 `output`。 [区域镜像](region_image/Dockerfile) · [协调器镜像](coordinator_image/Dockerfile) · [数据库入口](region_image/entrypoint.sh) · [初始化 SQL](initdb/001_schema_.sql) · [种子导入](region_image/import_region_data.sh)
+沿用已有容器的 Compose 项目名。本示例使用 `sim_docker`。区域 HTTP 服务使用宿主机端口 `18101–18136`，协调器使用 `18080`，区域 PostgreSQL 使用 `15431–15466`。首次使用空数据库卷时执行初始化 SQL，随后导入各区域的种子 CSV。重建容器会继续使用已有数据库卷和挂载的 `output`。 [区域镜像](region_image/Dockerfile) · [协调器镜像](coordinator_image/Dockerfile) · [数据库入口](region_image/entrypoint.sh) · [初始化 SQL](region_data/01_schema.sql) · [种子导入](region_image/import_region_data.sh)
 
 ## 2. 启动前端
 
@@ -33,52 +32,54 @@ python demos/round-comparison/serve.py
 - [区域 DT 页面](http://127.0.0.1:8767/) 通过区域服务读取路网和回放。选择区域后进入「区域 DT」，选择运行轮次并加载回放。 [区域前端](dt-web-demo/web-demo/regional.js)
 - [双轮对比页](http://127.0.0.1:8768/) 直接读取已落盘的 `output`，用于对比飞行器数量和均速。 [对比服务](demos/round-comparison/serve.py) · [回放说明](demos/round-comparison/README.md)
 
-## 3. 启动 35 区单轮推演
+## 3. 启动 36 区单轮推演
 
-首次运行时，在用于提交任务的 Python 环境中安装 NumPy。每次使用新的运行 ID。
+启动中心数据库 `central-db`、全部 36 个区域服务和协调器后，在仓库根目录执行以下命令。首次运行时，安装 NumPy 和 PostgreSQL 客户端依赖。
 
 ```powershell
-python -m pip install "numpy>=2,<3"
-$runId = "r35-" + (Get-Date -Format "yyyyMMdd-HHmmss")
-python -u test/run_random_35_complete_mode.py --run-id $runId --uavs 10000 --duration 600 --departure-span 1 --seed 20261118 --submit-workers 8 --timeout 7200
+python -m pip install "numpy>=2,<3" "psycopg[binary]>=3.2,<4"
+$runId = "r36-" + (Get-Date -Format "yyyyMMdd-HHmmss")
+python -u test/run_random_35_complete_mode.py --run-id $runId --uavs 1000 --duration 600 --departure-span 30 --submit-workers 8 --timeout 7200
 ```
 
-该命令使用均匀导引、1 秒步长，正常完成时执行 600 步。脚本默认关闭航路调整并将拥堵阈值设为不会在这类测试中触发，适合跑满一轮。脚本出口会输出统计报告路径。 [运行入口与参数](test/run_random_35_complete_mode.py#L332) · [默认请求配置](test/run_random_35_complete_mode.py#L178)
+脚本默认使用全部 36 区、均匀导引和 1 秒步长。这条命令为 1000 架飞行器分配任务，计划推进 600 步。单轮测试配置允许飞行安全校验提前终止推演，航路调整轮数为 0。测试目录 `test/runs/<run_id>/` 保存 `initial_snapshot.csv` 和 `request_manifest.json`，成功结束后还会写入 `timing_report.json`。 [36 区推演入口](test/run_random_35_complete_mode.py)
 
 ### 飞行器如何生成
 
-`generate_missions()` 用随机种子在 35 区近似均分起飞架数，从开放管道中抽取起点，每段管道最多分配一架初始飞行器，并随机选车道。目的地取另一区域的随机开放管道末端。初始沿边距离、速度和加速度均为 0。`--departure-span 1` 让所有任务的 `spawn_turn` 为 0，实际准入仍由安全控制决定。脚本保存 `test/runs/<run_id>/initial_snapshot.csv`。规划器在区域初始化时规划轨迹，失败的飞机标为 `BLOCKED` 并记录原因。 [任务生成](test/run_random_35_complete_mode.py#L74) · [初始任务归档](test/run_random_35_complete_mode.py#L155) · [初始规划](simulation_engine/local_session.py#L177)
+脚本用固定随机种子在 36 区近似均分起飞任务。每条开放管道最多分配一个起飞位置，测试规模受开放管道数和各区分配额度限制。`--departure-span 30` 将计划起飞时刻分配在 0–29 秒，实际准入由安全控制决定。目的地取另一区域的开放管道末端。 [任务生成](test/run_random_35_complete_mode.py#L75)
 
 ### 导引如何接入
 
-1. 提交脚本从 35 个区域的 `/api/v1/topology` 拉取有效拓扑，组装并序列化全局寻路图。 [拓扑读取](scripts/submit_guidance_demo.py#L168) · [全局建图](simulation_engine/routing_planning_input_adapter.py)
+1. 提交脚本从中心 PostgreSQL 的 `airspace` 库读取同一时刻的 36 区路网版本和设施状态，直接使用数据库中的匝道终点区域，并按区组织数据构建全局寻路图。宿主机默认连接 `127.0.0.1:15430`，可用 `CENTRAL_DB_DSN` 指定连接参数。各区域服务继续从自己的数据库读取推演快照。 [中心路网读取](scripts/central_routing_snapshot.py) · [全局建图](simulation_engine/routing_planning_input_adapter.py)
 2. `build_uniform_guidance()` 为每个有导引选择的源区域层生成比例，在本区域本层及可达目标层之间均分。要接入自定义导引，可在构造请求前传入自己的比例列表。每项含 `source_region_id`、`source_layer`、`target_region_id`、`target_layer` 和 `proportion`，同一源区域层的比例之和为 1。 [导引构造](test/run_random_35_complete_mode.py#L56) · [比例校验](region_service/models.py)
 3. `build_requests()` 按起飞区域分组任务。每区请求携带相同的 `global_routing_graph` 和 `global_guidance_transfers`，并携带本区的 `transfers` 与 `simulation_uavs`。`submit_requests()` 并行 POST 到各区域的 `/api/v1/guidance`。区域登记任务后初始化仿真并向协调器注册，协调器等注册集合与预期区域集合一致后启动。寻路时导引比例转换为边的附加代价，实际移交量由规划结果和仿真决定。 [请求与提交](test/run_random_35_complete_mode.py#L178) · [区域接收](region_service/app.py#L294) · [协调器注册](coordinator_service/app.py#L337) · [导引代价](simulation_engine/routing_planning_input_adapter.py)
 
 ## 4. 接入航路调整并自动再推演
 
-下例复用单轮脚本的函数，提交前将 `max_adjustment_rounds` 设为 1，并用 `congestion_policy={}` 启用默认在线评估。PowerShell 在仓库根目录执行整段命令。
+下例从中心库读取全局路网并提交 36 区任务。提交前将 `max_adjustment_rounds` 设为 1，并用 `congestion_policy={}` 启用默认在线评估。
 
 ```powershell
 @'
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
 root = Path.cwd()
 sys.path.insert(0, str(root / "test"))
 import run_random_35_complete_mode as workload
+from scripts.central_routing_snapshot import load_central_networks
 
-run_id = datetime.now().strftime("r35-adjust-%Y%m%d-%H%M%S")
-networks = workload.load_all_networks(
-    "docker", root / "region_data", "http://127.0.0.1:{port}"
-)
+run_id = datetime.now().strftime("r36-adjust-%Y%m%d-%H%M%S")
+workload.REGION_IDS = tuple(range(1, 37))
+snapshot_time = datetime.now(timezone.utc)
+networks = load_central_networks(workload.REGION_IDS, snapshot_time)
 graph = workload.build_global_partition_graph(
     networks, max(int(n.get("_topology_version", 1)) for n in networks.values())
 )
-missions = workload.generate_missions(networks, 10000, 1, 20261118)
+missions = workload.generate_missions(networks, 1000, 30, 20261118)
 transfers = workload.build_uniform_guidance(graph)
-requests = workload.build_requests(run_id, 600, missions, networks, graph, transfers)
+requests = workload.build_requests(
+    run_id, 600, missions, networks, graph, transfers, snapshot_time=snapshot_time)
 for request in requests.values():
     request.update(max_adjustment_rounds=1, congestion_policy={})
 

@@ -403,8 +403,14 @@ def fetch_topology_rows(version_id: int | None, at: datetime) -> tuple:
             "SELECT * FROM lane_info WHERE region_id=%s AND version_id=%s ORDER BY lane_id",
             (REGION_ID, selected_version),
         ).fetchall()
+        obstacles = []
+        if conn.execute("SELECT to_regclass('public.obstacle_info') AS table_name").fetchone()["table_name"]:
+            obstacles = conn.execute(
+                "SELECT * FROM obstacle_info WHERE version_id=%s AND %s=ANY(region_ids) ORDER BY obstacle_id",
+                (selected_version, REGION_ID),
+            ).fetchall()
 
-    return region, version, layers, nodes, pipes, ramps, lanes
+    return region, version, layers, nodes, pipes, ramps, lanes, obstacles
 
 
 def _fetch_all(conn, query, params):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from simulation_engine.csv_output import iter_rolling_statistics
 
 from coordinator_client import (
     register_attempt, report_decision, wait_for_status)
-from distributed_runtime import finalize, get_result, initialize_session
+from distributed_runtime import close_session, get_result, initialize_session
 from engine_contract import IntegrationPending
 from integration_ports import (
     dispatch_guidance, evaluate_statistics, invoke_network_adjustment)
@@ -19,6 +20,8 @@ from snapshot_loader import snapshot_summary
 from topology_reader import attempt_topology
 from topology_adjustments import apply_to_snapshot, merge_adjustments
 
+
+logger = logging.getLogger(__name__)
 
 WAITING_STATUS = {
     "simulation_engine": "waiting_simulation_engine",
@@ -92,6 +95,7 @@ def run_workflow(request: dict) -> None:
     region_endpoint = os.environ.get(
         "REGION_PUBLIC_URL", "http://region-dt-{:02d}:8080".format(REGION_ID))
     cumulative_adjustments = dict(request.get("topology_adjustments") or {})
+    active_attempt_id = None
 
     try:
         global_transfers = request.get("global_guidance_transfers") or []
@@ -147,6 +151,7 @@ def run_workflow(request: dict) -> None:
             temporary_path.write_text(
                 json.dumps(attempt_topology(effective_snapshot), default=str), encoding="utf-8")
             temporary_path.replace(topology_path)
+            active_attempt_id = distributed_attempt_id
             initialize_session(session_config)
             mark_status(run_id, base_attempt_id, "simulating")
             append_workflow_event(run_id, base_attempt_id, "regional_session_ready", {
@@ -185,6 +190,9 @@ def run_workflow(request: dict) -> None:
             collective = wait_for_status(
                 coordinator_url, run_id, distributed_attempt_id,
                 {"decisions_completed", "failed"})
+            if collective["status"] == "failed":
+                raise RuntimeError("distributed decision failed: {}".format(
+                    collective.get("error")))
             round_result = {
                 "round_index": round_index,
                 "distributed_attempt_id": distributed_attempt_id,
@@ -200,7 +208,8 @@ def run_workflow(request: dict) -> None:
             rounds.append(round_result)
             append_workflow_event(
                 run_id, base_attempt_id, "evaluated", round_result)
-            finalize(run_id, distributed_attempt_id)
+            close_session(run_id, distributed_attempt_id)
+            active_attempt_id = None
             del local_result
 
             if collective.get("collective_decision") == "acceptable":
@@ -271,3 +280,11 @@ def run_workflow(request: dict) -> None:
         mark_status(
             run_id, base_attempt_id, "failed",
             error_message="{}: {}".format(type(exc).__name__, exc))
+    finally:
+        if active_attempt_id is not None:
+            try:
+                close_session(run_id, active_attempt_id)
+            except Exception:
+                logger.exception(
+                    "Failed to close regional session for %s attempt %s",
+                    run_id, active_attempt_id)

@@ -1,0 +1,2 @@
+region_id,version_id,obstacle_id,name,region_ids,center_pos,half_extents,height,clearance,fade_top,yaw_deg,bypass_sign,affected_layers,model_name,model_sha256
+9,1,2,第二层东侧办公楼,"{9,10}","{2994.3,1863.6364,0.0}","{119.0,82.25}",492.69,18.0,525.0,0.0,1,"{1,2}",ScenicOffice.obj,ef18d53cfadce16005598f7d8a9138628146175379c5faca7bab66cdd1d3bcb6

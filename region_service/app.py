@@ -33,7 +33,7 @@ from simulation_result_reader import (
     load_snapshot as load_result_snapshot,
 )
 from distributed_runtime import (
-    batch_frame,
+    exchange_fixed_interval,
     advance as advance_distributed,
     commit_substep as commit_distributed_substep,
     finish_frame as finish_distributed_frame,
@@ -456,24 +456,15 @@ def commit_distributed_event(run_id: str, attempt_id: int, payload: dict):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@app.post("/api/v1/distributed/runs/{run_id}/attempts/{attempt_id}/batch/{phase}")
-def batch_distributed_frame(run_id: str, attempt_id: int, phase: str, payload: dict):
-    """通过 HTTP 执行批量帧的准备、应用或回滚。
-
-    输入
-        run_id：仿真运行标识。
-        attempt_id：同一运行的尝试编号。
-        phase：批量帧操作阶段，取 prepare、apply 或 rollback。
-        payload：请求、登记信息或阶段数据字典，字段由对应接口约定。
-    输出
-        对应阶段的区域响应。
-    """
+@app.post("/api/v1/distributed/runs/{run_id}/attempts/{attempt_id}/events/exchange")
+def exchange_distributed_interval(run_id: str, attempt_id: int, payload: dict):
     try:
-        return batch_frame(run_id, attempt_id, phase, payload)
+        return exchange_fixed_interval(run_id, attempt_id, payload)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
 
 @app.post("/api/v1/distributed/runs/{run_id}/attempts/{attempt_id}/events/frame")
 def finish_distributed_event_frame(run_id: str, attempt_id: int, payload: dict):
@@ -489,7 +480,7 @@ def finish_distributed_event_frame(run_id: str, attempt_id: int, payload: dict):
     try:
         return finish_distributed_frame(
             run_id, attempt_id, int(payload["frame_index"]),
-            float(payload["frame_time"]))
+            float(payload["frame_time"]), payload.get("events", ()))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

@@ -13,11 +13,11 @@ from repository import REGION_ID, fetch_topology_rows
 
 def attempt_topology(snapshot):
     at = snapshot["snapshot_time"]
-    region, version, layers, *_ = fetch_topology_rows(snapshot["topology_version"], at)
+    region, version, layers, _, _, _, _, obstacles = fetch_topology_rows(snapshot["topology_version"], at)
     network = snapshot["network"]
     return project_topology(
         region, version, layers, network["nodes"], network["pipes"],
-        network["ramps"], network["lanes"], at,
+        network["ramps"], network["lanes"], at, obstacles,
     )
 
 
@@ -30,15 +30,13 @@ def _point_path(values) -> list[list[float]]:
         三维坐标列表。
     """
     raw = list(values or ())
-    # PostgreSQL REAL[] keeps its two-dimensional shape in psycopg.  The
-    # current database stores ramp_path as {{x,y,z},{x,y,z}}, while older
-    # exports may expose a flattened array; accept both representations.
+    # Accept both nested PostgreSQL arrays and flattened XYZ triples.
     if raw and isinstance(raw[0], (list, tuple)):
         if any(len(point) != 3 for point in raw):
-            raise ValueError("ramp_path points must contain x/y/z")
+            raise ValueError("path points must contain x/y/z")
         return [list(map(float, point)) for point in raw]
     if len(raw) % 3:
-        raise ValueError("ramp_path must contain complete x/y/z triples")
+        raise ValueError("path must contain complete x/y/z triples")
     return [list(map(float, raw[index:index + 3])) for index in range(0, len(raw), 3)]
 
 
@@ -59,11 +57,11 @@ def load_topology(version_id: int | None = None, state_time: datetime | None = N
     """
     at = state_time or datetime.now(timezone.utc)
     rows = fetch_topology_rows(version_id, at)
-    region, version, layers, nodes, pipes, ramps, lanes = rows
-    return project_topology(region, version, layers, nodes, pipes, ramps, lanes, at)
+    region, version, layers, nodes, pipes, ramps, lanes, obstacles = rows
+    return project_topology(region, version, layers, nodes, pipes, ramps, lanes, at, obstacles)
 
 
-def project_topology(region, version, layers, nodes, pipes, ramps, lanes, at):
+def project_topology(region, version, layers, nodes, pipes, ramps, lanes, at, obstacles=()):
     selected_version = int(version["version_id"])
 
     return {
@@ -80,6 +78,18 @@ def project_topology(region, version, layers, nodes, pipes, ramps, lanes, at):
         },
         "range": list(region["region_range"]),
         "neighbourhood": [int(value) for value in region["neighbourhood"]],
+        "obstacles": [
+            {
+                "obstacleId": str(row["obstacle_id"]),
+                "name": row["name"],
+                "center": list(map(float, row["center_pos"])),
+                "halfExtents": list(map(float, row["half_extents"])),
+                "height": float(row["height"]),
+                "yawDegrees": float(row["yaw_deg"]),
+                "affectedLayers": list(map(str, row["affected_layers"])),
+            }
+            for row in obstacles
+        ],
         "layers": [
             {
                 "layerId": str(row["layer_id"]),
@@ -114,6 +124,7 @@ def project_topology(region, version, layers, nodes, pipes, ramps, lanes, at):
                 "laneWidth": float(row["lane_width"]),
                 "startNodeId": str(row["start_node_id"]),
                 "endNodeId": str(row["end_node_id"]),
+                "path": _point_path(row.get("pipe_path")),
                 "state": {
                     "isOpen": bool(row["is_open"]),
                     "speedLimit": float(row["speed_limit"]),
@@ -136,6 +147,7 @@ def project_topology(region, version, layers, nodes, pipes, ramps, lanes, at):
                 "laneWidth": float(row["lane_width"]),
                 "startNodeId": str(row["start_node_id"]),
                 "endNodeId": str(row["end_node_id"]),
+                "endRegionId": str(row["end_region_id"]),
                 "path": _point_path(row["ramp_path"]),
                 "state": {
                     "isOpen": bool(row["is_open"]),
@@ -152,6 +164,7 @@ def project_topology(region, version, layers, nodes, pipes, ramps, lanes, at):
                 "length": float(row["length"]),
                 "startPoint": list(map(float, row["start_pt"])),
                 "endPoint": list(map(float, row["end_pt"])),
+                "path": _point_path(row.get("lane_path")),
             }
             for row in lanes
         ],

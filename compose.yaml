@@ -31,7 +31,7 @@ services:
     ports: ["15431:5432", "18101:8080"]
     volumes:
       - region-01-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_001:/region_data/current:ro
       - ./output/region_01:/app/data
     healthcheck: *region-health
@@ -50,7 +50,7 @@ services:
     ports: ["15432:5432", "18102:8080"]
     volumes:
       - region-02-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_002:/region_data/current:ro
       - ./output/region_02:/app/data
     healthcheck: *region-health
@@ -69,7 +69,7 @@ services:
     ports: ["15433:5432", "18103:8080"]
     volumes:
       - region-03-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_003:/region_data/current:ro
       - ./output/region_03:/app/data
     healthcheck: *region-health
@@ -88,7 +88,7 @@ services:
     ports: ["15434:5432", "18104:8080"]
     volumes:
       - region-04-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_004:/region_data/current:ro
       - ./output/region_04:/app/data
     healthcheck: *region-health
@@ -107,7 +107,7 @@ services:
     ports: ["15435:5432", "18105:8080"]
     volumes:
       - region-05-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_005:/region_data/current:ro
       - ./output/region_05:/app/data
     healthcheck: *region-health
@@ -126,7 +126,7 @@ services:
     ports: ["15436:5432", "18106:8080"]
     volumes:
       - region-06-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_006:/region_data/current:ro
       - ./output/region_06:/app/data
     healthcheck: *region-health
@@ -145,7 +145,7 @@ services:
     ports: ["15437:5432", "18107:8080"]
     volumes:
       - region-07-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_007:/region_data/current:ro
       - ./output/region_07:/app/data
     healthcheck: *region-health
@@ -164,7 +164,7 @@ services:
     ports: ["15438:5432", "18108:8080"]
     volumes:
       - region-08-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_008:/region_data/current:ro
       - ./output/region_08:/app/data
     healthcheck: *region-health
@@ -183,7 +183,7 @@ services:
     ports: ["15439:5432", "18109:8080"]
     volumes:
       - region-09-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_009:/region_data/current:ro
       - ./output/region_09:/app/data
     healthcheck: *region-health
@@ -202,7 +202,7 @@ services:
     ports: ["15440:5432", "18110:8080"]
     volumes:
       - region-10-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_010:/region_data/current:ro
       - ./output/region_10:/app/data
     healthcheck: *region-health
@@ -221,7 +221,7 @@ services:
     ports: ["15441:5432", "18111:8080"]
     volumes:
       - region-11-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_011:/region_data/current:ro
       - ./output/region_11:/app/data
     healthcheck: *region-health
@@ -240,7 +240,7 @@ services:
     ports: ["15442:5432", "18112:8080"]
     volumes:
       - region-12-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_012:/region_data/current:ro
       - ./output/region_12:/app/data
     healthcheck: *region-health
@@ -259,7 +259,7 @@ services:
     ports: ["15443:5432", "18113:8080"]
     volumes:
       - region-13-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_013:/region_data/current:ro
       - ./output/region_13:/app/data
     healthcheck: *region-health
@@ -278,7 +278,7 @@ services:
     ports: ["15444:5432", "18114:8080"]
     volumes:
       - region-14-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_014:/region_data/current:ro
       - ./output/region_14:/app/data
     healthcheck: *region-health
@@ -297,7 +297,7 @@ services:
     ports: ["15445:5432", "18115:8080"]
     volumes:
       - region-15-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_015:/region_data/current:ro
       - ./output/region_15:/app/data
     healthcheck: *region-health
@@ -316,7 +316,7 @@ services:
     ports: ["15446:5432", "18116:8080"]
     volumes:
       - region-16-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_016:/region_data/current:ro
       - ./output/region_16:/app/data
     healthcheck: *region-health
@@ -335,7 +335,7 @@ services:
     ports: ["15447:5432", "18117:8080"]
     volumes:
       - region-17-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_017:/region_data/current:ro
       - ./output/region_17:/app/data
     healthcheck: *region-health
@@ -354,7 +354,7 @@ services:
     ports: ["15448:5432", "18118:8080"]
     volumes:
       - region-18-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_018:/region_data/current:ro
       - ./output/region_18:/app/data
     healthcheck: *region-health
@@ -373,7 +373,7 @@ services:
     ports: ["15449:5432", "18119:8080"]
     volumes:
       - region-19-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_019:/region_data/current:ro
       - ./output/region_19:/app/data
     healthcheck: *region-health
@@ -392,7 +392,7 @@ services:
     ports: ["15450:5432", "18120:8080"]
     volumes:
       - region-20-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_020:/region_data/current:ro
       - ./output/region_20:/app/data
     healthcheck: *region-health
@@ -411,7 +411,7 @@ services:
     ports: ["15451:5432", "18121:8080"]
     volumes:
       - region-21-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_021:/region_data/current:ro
       - ./output/region_21:/app/data
     healthcheck: *region-health
@@ -430,7 +430,7 @@ services:
     ports: ["15452:5432", "18122:8080"]
     volumes:
       - region-22-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_022:/region_data/current:ro
       - ./output/region_22:/app/data
     healthcheck: *region-health
@@ -449,7 +449,7 @@ services:
     ports: ["15453:5432", "18123:8080"]
     volumes:
       - region-23-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_023:/region_data/current:ro
       - ./output/region_23:/app/data
     healthcheck: *region-health
@@ -468,7 +468,7 @@ services:
     ports: ["15454:5432", "18124:8080"]
     volumes:
       - region-24-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_024:/region_data/current:ro
       - ./output/region_24:/app/data
     healthcheck: *region-health
@@ -487,7 +487,7 @@ services:
     ports: ["15455:5432", "18125:8080"]
     volumes:
       - region-25-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_025:/region_data/current:ro
       - ./output/region_25:/app/data
     healthcheck: *region-health
@@ -506,7 +506,7 @@ services:
     ports: ["15456:5432", "18126:8080"]
     volumes:
       - region-26-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_026:/region_data/current:ro
       - ./output/region_26:/app/data
     healthcheck: *region-health
@@ -525,7 +525,7 @@ services:
     ports: ["15457:5432", "18127:8080"]
     volumes:
       - region-27-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_027:/region_data/current:ro
       - ./output/region_27:/app/data
     healthcheck: *region-health
@@ -544,7 +544,7 @@ services:
     ports: ["15458:5432", "18128:8080"]
     volumes:
       - region-28-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_028:/region_data/current:ro
       - ./output/region_28:/app/data
     healthcheck: *region-health
@@ -563,7 +563,7 @@ services:
     ports: ["15459:5432", "18129:8080"]
     volumes:
       - region-29-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_029:/region_data/current:ro
       - ./output/region_29:/app/data
     healthcheck: *region-health
@@ -582,7 +582,7 @@ services:
     ports: ["15460:5432", "18130:8080"]
     volumes:
       - region-30-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_030:/region_data/current:ro
       - ./output/region_30:/app/data
     healthcheck: *region-health
@@ -601,7 +601,7 @@ services:
     ports: ["15461:5432", "18131:8080"]
     volumes:
       - region-31-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_031:/region_data/current:ro
       - ./output/region_31:/app/data
     healthcheck: *region-health
@@ -620,7 +620,7 @@ services:
     ports: ["15462:5432", "18132:8080"]
     volumes:
       - region-32-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_032:/region_data/current:ro
       - ./output/region_32:/app/data
     healthcheck: *region-health
@@ -639,7 +639,7 @@ services:
     ports: ["15463:5432", "18133:8080"]
     volumes:
       - region-33-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_033:/region_data/current:ro
       - ./output/region_33:/app/data
     healthcheck: *region-health
@@ -658,7 +658,7 @@ services:
     ports: ["15464:5432", "18134:8080"]
     volumes:
       - region-34-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_034:/region_data/current:ro
       - ./output/region_34:/app/data
     healthcheck: *region-health
@@ -677,10 +677,47 @@ services:
     ports: ["15465:5432", "18135:8080"]
     volumes:
       - region-35-pgdata:/var/lib/postgresql/data
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./region_data/region_035:/region_data/current:ro
       - ./output/region_35:/app/data
     healthcheck: *region-health
+
+  region-dt-36:
+    build: *region-build
+    image: airway-region-dt:dev
+    container_name: region-dt-36
+    hostname: region-dt-36
+    restart: unless-stopped
+    environment:
+      <<: *region-environment
+      POSTGRES_DB: region_36
+      REGION_ID: 36
+      REGION_PUBLIC_URL: http://region-dt-36:8080
+    ports: ["15466:5432", "18136:8080"]
+    volumes:
+      - region-36-pgdata:/var/lib/postgresql/data
+      - ./region_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./region_data/region_036:/region_data/current:ro
+      - ./output/region_36:/app/data
+    healthcheck: *region-health
+
+  central-db:
+    image: postgres:17
+    ports: ["127.0.0.1:15430:5432"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: airspace
+    volumes:
+      - central-pgdata:/var/lib/postgresql/data
+      - ./central_data:/central_data:ro
+      - ./central_data/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./central_data/02_load_csv.sql:/docker-entrypoint-initdb.d/02_load_csv.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d airspace"]
+      interval: 3s
+      timeout: 5s
+      retries: 80
 
   simulation-coordinator:
     build:
@@ -771,4 +808,6 @@ volumes:
   region-33-pgdata: {name: region-33-pgdata}
   region-34-pgdata: {name: region-34-pgdata}
   region-35-pgdata: {name: region-35-pgdata}
+  region-36-pgdata: {name: region-36-pgdata}
+  central-pgdata:
 

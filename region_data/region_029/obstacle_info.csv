@@ -1,0 +1,2 @@
+region_id,version_id,obstacle_id,name,region_ids,center_pos,half_extents,height,clearance,fade_top,yaw_deg,bypass_sign,affected_layers,model_name,model_sha256
+29,1,5,第一层东侧综合体,{29},"{4650.0,4590.909,0.0}","{120.0,96.0}",315.0,18.0,352.0,0.0,-1,{1},ScenicAtrium.obj,f0f0e4616427b08453a8aff73fb65a93d20e96cbc8c5665a90478ad00284f7ac

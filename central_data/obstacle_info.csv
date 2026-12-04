@@ -1,0 +1,6 @@
+region_id,version_id,obstacle_id,name,region_ids,center_pos,half_extents,height,clearance,fade_top,yaw_deg,bypass_sign,affected_layers,model_name,model_sha256
+16,1,1,第三层塔楼,{16},"{3260.5,2772.7273,0.0}","{112.5,93.75}",650.8,18.0,699.0,0.0,1,"{1,2,3}",ScenicTower.obj,be3d7c5a797588026e8696605f290860e371af1aa68f3fbdbfd1af5032795d42
+9,1,2,第二层东侧办公楼,"{9,10}","{2994.3,1863.6364,0.0}","{119.0,82.25}",492.69,18.0,525.0,0.0,1,"{1,2}",ScenicOffice.obj,ef18d53cfadce16005598f7d8a9138628146175379c5faca7bab66cdd1d3bcb6
+26,1,3,第二层西侧办公楼,{26},"{1697.3,4136.364,0.0}","{119.0,82.25}",492.69,18.0,525.0,180.0,-1,"{1,2}",ScenicOffice.obj,ef18d53cfadce16005598f7d8a9138628146175379c5faca7bab66cdd1d3bcb6
+8,1,4,第一层西侧综合体,{8},"{1250.0,1409.091,0.0}","{120.0,96.0}",315.0,18.0,352.0,0.0,1,{1},ScenicAtrium.obj,f0f0e4616427b08453a8aff73fb65a93d20e96cbc8c5665a90478ad00284f7ac
+29,1,5,第一层东侧综合体,{29},"{4650.0,4590.909,0.0}","{120.0,96.0}",315.0,18.0,352.0,0.0,-1,{1},ScenicAtrium.obj,f0f0e4616427b08453a8aff73fb65a93d20e96cbc8c5665a90478ad00284f7ac

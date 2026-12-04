@@ -34,6 +34,12 @@ window.RegionDbTopology = (() => {
     return data;
   }
 
+  function pathPoints(path, fallback) {
+    return Array.isArray(path) && path.length >= 2
+      ? path.map(point => point.map(Number))
+      : fallback;
+  }
+
   function adapt(data) {
     const nodes = new Map(data.nodes.map(node => [String(node.nodeId), {
       ...node,
@@ -43,7 +49,10 @@ window.RegionDbTopology = (() => {
     const pipes = data.pipes.map(pipe => ({
       ...pipe,
       key: `pipe:${pipe.pipeId}`,
-      points: [nodes.get(String(pipe.startNodeId)).position, nodes.get(String(pipe.endNodeId)).position]
+      points: pathPoints(pipe.path, [
+        nodes.get(String(pipe.startNodeId)).position,
+        nodes.get(String(pipe.endNodeId)).position
+      ])
     }));
     const ramps = data.ramps.map(ramp => ({
       ...ramp,
@@ -53,7 +62,7 @@ window.RegionDbTopology = (() => {
     const lanes = data.lanes.map(lane => ({
       ...lane,
       key: `lane:${lane.laneId}`,
-      points: [lane.startPoint.map(Number), lane.endPoint.map(Number)]
+      points: pathPoints(lane.path, [lane.startPoint.map(Number), lane.endPoint.map(Number)])
     }));
     // REGION_DB_TOPOLOGY: classify each type=2 connected component from the
     // database's directed node semantics. nodeType 1 starts a takeoff/inflow

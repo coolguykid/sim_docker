@@ -156,7 +156,7 @@ window.RegionDemo = (() => {
       <div class="rd-layout"><section class="panel rd-scene-panel"><div class="rd-head"><div><h3 id="rdMapTitle">区域连接与管道态势</h3></div></div>
       <div class="rd-toolbar" id="rdLayers"><button data-rdlayer="all">全层</button>${C.layerAngles.map((a,l)=>`<button data-rdlayer="${l}" title="原始高度 ${C.firstHeight+l*C.layerPitch}m">L${l+1} · ${a}°</button>`).join('')}</div>
       <div class="rd-toolbar"><select id="rdMetric" aria-label="区域着色指标"><option value="utilization">容量利用率 · %</option><option value="count">数量 · 架</option><option value="speed">平均速度 · m/s</option><option value="density">密度 · 架/km管道</option></select><button id="rdExpand">分层展开</button><button id="rdReset">复位视角</button><button id="rdLabels" title="控制区域总览场景中的文字标注" aria-pressed="true">隐藏总览文字</button><div class="rd-views"><button data-focus="overview">总览</button><button data-focus="in">汇入示例 ↗</button><button data-focus="out">汇出示例 ↘</button></div></div>
-      <div class="rd-toolbar">${[['free','自由飞空域'],['funnel','起降漏斗'],['guide','汇入/汇出引路'],['ramp','层间引路'],['noFly','模拟禁飞区']].map(([k,v])=>`<label><input type="checkbox" data-show="${k}" ${Q.show[k]?'checked':''}>${v}</label>`).join('')}<button id="rdGuideDetail" title="重点模式突出所选对象关联引路，其他引路淡化；全部模式显示完整连接">引路：重点</button></div>
+      <div class="rd-toolbar">${[['free','自由飞空域'],['funnel','起降漏斗'],['guide','汇入/汇出引路'],['ramp','层间引路'],['noFly','障碍物 / 禁飞区']].map(([k,v])=>`<label><input type="checkbox" data-show="${k}" ${Q.show[k]?'checked':''}>${v}</label>`).join('')}<button id="rdGuideDetail" title="重点模式突出所选对象关联引路，其他引路淡化；全部模式显示完整连接">引路：重点</button></div>
       <div class="rd-toolbar rd-projection-tools" id="rdProjectionTools"></div><div class="rd-stage"><canvas id="rdScene" aria-label="区域主干、自由飞及起降连接模拟场景"></canvas><div class="rd-overlay"><strong id="rdCameraTitle"></strong></div><div class="rd-scene-hint">拖动旋转 · 滚轮 / 双指按钮缩放 · 点击图元选择 <button id="rdZoomOut" aria-label="缩小">−</button> <button id="rdZoomIn" aria-label="放大">＋</button></div><div class="rd-tooltip" id="rdTip"></div></div>
       <div id="rdProjectionCompare" hidden></div><div class="rd-legend" id="rdLegend"></div><div class="rd-legend"><span><i style="background:#7556A0"></i>汇入 · 实线紫</span><span><i style="background:#7C5895"></i>汇出 · 点划紫</span><span><i style="background:#A27B29"></i>层间上行 · 金虚线</span><span><i style="background:#377F94"></i>层间下行 · 蓝点划线</span><span>○节点　┄关闭　▰排空　×缺失</span></div>
       <div class="rd-message" id="rdMessage" aria-live="polite"></div></section>
@@ -595,7 +595,13 @@ window.RegionDemo = (() => {
     const selectedLayer=Q.state.layer==='all'?null:String(layers[+Q.state.layer]?.layerId??'');
     const pipes=db.pipes.filter(pipe=>selectedLayer===null||String(pipe.layerId)===selectedLayer);
     const ramps=db.ramps.filter(ramp=>{if(ramp.type==='funnel')return Q.show.guide;if(!Q.show.ramp)return false;if(selectedLayer===null)return true;const a=db.nodes.get(String(ramp.startNodeId)),b=db.nodes.get(String(ramp.endNodeId));return String(a?.layerId)===selectedLayer||String(b?.layerId)===selectedLayer;});
-    const all=[...pipes,...ramps].flatMap(o=>o.points);
+    const obstacles=Q.show.noFly?(db.obstacles||[]).filter(obstacle=>selectedLayer===null||obstacle.affectedLayers.includes(selectedLayer)).map(obstacle=>{
+      const [x,y,z]=obstacle.center,[hx,hy]=obstacle.halfExtents,angle=obstacle.yawDegrees*Math.PI/180;
+      const cos=Math.cos(angle),sin=Math.sin(angle);
+      const base=[[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]].map(([dx,dy])=>[x+dx*cos-dy*sin,y+dx*sin+dy*cos,z]);
+      return {name:obstacle.name,base,roof:base.map(([px,py])=>[px,py,z+obstacle.height]),top:[x,y,z+obstacle.height]};
+    }):[];
+    const all=[...pipes,...ramps].flatMap(o=>o.points).concat(obstacles.flatMap(o=>[...o.base,...o.roof]));
     if(!all.length){c.fillStyle='#6B746B';c.font='14px "Microsoft YaHei"';c.fillText('当前层没有可绘制的数据库路网',24,42);return;}
 
     // Match the legacy scene's yaw, pseudo-3D inclination and layer expansion.
@@ -616,6 +622,17 @@ window.RegionDemo = (() => {
     const gridStep=Math.max(100,Math.ceil(Math.max(range[1]-range[0],range[3]-range[2])/10/100)*100);
     for(let x=Math.ceil(range[0]/gridStep)*gridStep;x<=range[1];x+=gridStep)stroke([[x,range[2],z0],[x,range[3],z0]],'#B6C3AC38',.6);
     for(let y=Math.ceil(range[2]/gridStep)*gridStep;y<=range[3];y+=gridStep)stroke([[range[0],y,z0],[range[1],y,z0]],'#B6C3AC38',.6);
+    for(const {name,base,roof,top} of obstacles){
+      for(let i=0;i<4;i++){
+        const next=(i+1)%4;
+        polygon([base[i],base[next],roof[next],roof[i]],'#B5665522','#A8615080');
+      }
+      polygon(roof,'#B5665538','#A86150');
+      if(Q.show.labels){
+        const point=P(top);
+        c.fillStyle='#9B5445';c.font='11px "Microsoft YaHei"';c.fillText(name,point.x+5,point.y-6);
+      }
+    }
 
     Q.hits=[];Q.drawnPaths=[];
     const ordered=[...pipes].sort((a,b)=>a.points[0][2]-b.points[0][2]);
@@ -640,7 +657,7 @@ window.RegionDemo = (() => {
 
     if(Q.show.labels){const labeled=new Set();for(const pipe of ordered){if(labeled.has(pipe.layerId))continue;labeled.add(pipe.layerId);const layer=layers.find(value=>String(value.layerId)===String(pipe.layerId)),p=P(pipe.points[0]);c.fillStyle='#4F695A';c.font='10px "Microsoft YaHei"';c.fillText(`L${pipe.layerId} · ${nfmt(layer?.angle)}° · ${nfmt(layer?.height)}m`,p.x+5,p.y-7);}}
     Q.visible=0;Q.eligible=0;Q.sceneLabels=[];
-    const desc=`区域${db.regionId}数据库真实拓扑：${db.nodes.size}节点、${db.pipes.length}管道、${db.ramps.length}匝道、${db.funnels.length}漏斗、${db.lanes.length}航道。`,performanceCount=simulated?.statistics.length||0;
+    const desc=`区域${db.regionId}数据库真实拓扑：${db.nodes.size}节点、${db.pipes.length}管道、${db.ramps.length}匝道、${db.funnels.length}漏斗、${db.lanes.length}航道、${obstacles.length}障碍物。`,performanceCount=simulated?.statistics.length||0;
     $('rdScene').setAttribute('aria-description',desc);$('rdVisible').textContent=simulated?`DT推演 ${simulated.runId} · ${simulated.frameTime}s · 当前区域 ${uavCount} 架 · ${performanceCount}个路段具有60秒滑动统计。`:desc+' 当前没有可回放的DT推演CSV。';Q.renderMs=performance.now()-start;
   }
   const metricInfo={count:['数量','架',a=>a.n],speed:['平均速度','m/s',a=>a.speed],flow:['出口流量','架/分钟',a=>a.flow],density:['密度','架/km管道',a=>a.density]};

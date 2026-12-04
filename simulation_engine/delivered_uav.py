@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from .routing_planning_input_adapter import edge_ref
+from .routing_planning_input_adapter import edge_ref, segment_lane_length
 
 
 class DeliveredUAV:
@@ -111,7 +111,16 @@ class DeliveredUAV:
         输出
             距离，单位米。
         """
-        return self._road_state.progress
+        state = self._road_state
+        edge_id = self._current_edge_id()
+        offsets = self.graph.metadata.get("segment_offsets", {})
+        if edge_id not in offsets:
+            return state.progress
+        edge = self.graph.edges[edge_id]
+        if state.status == "ARRIVED" and not state.edge_id:
+            return offsets[edge_id] + edge.length_m
+        lane_length = segment_lane_length(edge, state.lane_id)
+        return offsets[edge_id] + (state.progress * edge.length_m / lane_length if lane_length else 0.0)
 
     @property
     def current_edge_ref(self):
@@ -122,12 +131,15 @@ class DeliveredUAV:
         输出
             当前边引用。
         """
+        return edge_ref(self.graph.edges[self._current_edge_id()])
+
+    def _current_edge_id(self):
         edge_id = self._road_state.edge_id
         if not edge_id and self._road_state.route_index < len(self._road_state.route):
             edge_id = self._road_state.route[self._road_state.route_index]
         if not edge_id and self._road_state.route:
             edge_id = self._road_state.route[-1]
-        return edge_ref(self.graph.edges[edge_id])
+        return edge_id
 
     def position_3d(self):
         """读取飞机的三维位置。

@@ -1,4 +1,4 @@
-"""35-region complete-centralized-regional stress test.
+"""Multi-region complete-centralized-regional stress test.
 
 Random OD missions are not prevalidated. Every route is planned by the final
 delivered centralized_regional backend in the owning region. A failed plan is
@@ -26,10 +26,12 @@ PROJECT_ROOT = TEST_ROOT.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.submit_guidance_demo import load_all_networks  # noqa: E402
+from scripts.central_routing_snapshot import load_central_networks  # noqa: E402
 from simulation_engine.routing_planning_input_adapter import (  # noqa: E402
     build_global_partition_graph,
     graph_to_dict,
     guidance_transitions,
+    mission_pipe_goal,
 )
 
 
@@ -142,6 +144,7 @@ def generate_missions(networks, count, departure_span, seed):
             "spawn_turn": rng.randrange(max(1, departure_span)),
             "destination_region_id": destination_region,
             "destination_node_id": destination_node,
+            "destination_lane_id": 0,
             "destination": positions[destination_region][destination_node],
             "destination_edge": {
                 "edge_type": "pipe",
@@ -156,7 +159,7 @@ def write_snapshot(path, missions):
     fields = (
         "uav_id", "region_id", "source_pipe_id", "source_node_id",
         "destination_region_id", "destination_pipe_id", "destination_node_id",
-        "lane_id", "spawn_turn",
+        "lane_id", "spawn_turn", "destination_lane_id",
     )
     with path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
@@ -172,15 +175,19 @@ def write_snapshot(path, missions):
                 "destination_node_id": mission["destination_node_id"],
                 "lane_id": mission["lane_id"],
                 "spawn_turn": mission["spawn_turn"],
+                "destination_lane_id": (
+                    mission["destination_lane_id"] if mission.get("destination_lane_id") is not None else 0),
             })
 
 
-def build_requests(run_id, duration, missions, networks, global_graph, transfers):
+def build_requests(run_id, duration, missions, networks, global_graph, transfers, *, snapshot_time=None):
     grouped = {region_id: [] for region_id in REGION_IDS}
     for mission in missions:
         grouped[int(mission["region_id"])].append(mission)
+    global_graph.metadata["pipe_goal_requests"] = sorted({
+        spec for mission in missions if (spec := mission_pipe_goal(mission)) is not None})
     serialized_graph = graph_to_dict(global_graph)
-    snapshot_time = datetime.now(timezone.utc).isoformat()
+    snapshot_time = (snapshot_time or datetime.now(timezone.utc)).isoformat()
     requests = {}
     for region_id in REGION_IDS:
         local_transfers = [
@@ -254,9 +261,10 @@ def wait_for_run(run_id, timeout_seconds, expected_steps, attempt_id=0):
         if time.monotonic() >= next_report:
             timing = last.get("timing") or {}
             print(
-                "PROGRESS status={} registered={}/35 steps={}/{} frame_avg={}".format(
+                "PROGRESS status={} registered={}/{} steps={}/{} frame_avg={}".format(
                     last.get("status"),
                     len(last.get("registered_region_ids") or ()),
+                    len(last.get("expected_region_ids") or REGION_IDS),
                     last.get("completed_steps", 0),
                     expected_steps,
                     timing.get("frame_wall_seconds_average"),
@@ -330,6 +338,7 @@ def inspect_outputs(run_id, attempt_id=0):
 
 
 def main():
+    global REGION_IDS
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--uavs", type=int, default=10000)
@@ -338,6 +347,7 @@ def main():
     parser.add_argument("--seed", type=int, default=20261118)
     parser.add_argument("--timeout", type=int, default=3600)
     parser.add_argument("--submit-workers", type=int, default=8)
+    parser.add_argument("--region-count", type=int, default=36)
     args = parser.parse_args()
     if min(args.uavs, args.duration, args.departure_span, args.submit_workers) <= 0:
         parser.error("numeric arguments must be positive")
@@ -347,8 +357,9 @@ def main():
     total_started = time.perf_counter()
 
     started = time.perf_counter()
-    networks = load_all_networks(
-        "docker", PROJECT_ROOT / "region_data", "http://127.0.0.1:{port}")
+    REGION_IDS = tuple(range(1, args.region_count + 1))
+    snapshot_time = datetime.now(timezone.utc)
+    networks = load_central_networks(REGION_IDS, snapshot_time)
     global_graph = build_global_partition_graph(networks, max(
         int(value.get("_topology_version", 1)) for value in networks.values()))
     transfers = build_uniform_guidance(global_graph)
@@ -362,7 +373,8 @@ def main():
 
     started = time.perf_counter()
     requests = build_requests(
-        args.run_id, args.duration, missions, networks, global_graph, transfers)
+        args.run_id, args.duration, missions, networks, global_graph, transfers,
+        snapshot_time=snapshot_time)
     request_seconds = time.perf_counter() - started
     manifest = {
         "run_id": args.run_id,
