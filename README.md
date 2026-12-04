@@ -1,61 +1,112 @@
-# 35区域分布式区域 DT
+# 35 区域分布式区域 DT
 
-本目录部署35个相互独立的区域 DT 容器和一个跨区域推演协调器。当前
-`region_data` 提供区域1至35的数据；区域36尚未接入。
+本项目部署 R1–R35 的区域 DT 和一个跨区推演协调器。区域服务维护本地路网和飞行器状态，负责寻路、逐步推演、统计和航路调整。协调器同步推进各区域并转发跨区移交。 [服务编排](compose.yaml) · [区域工作流](region_service/workflow.py) · [协调器](coordinator_service/app.py)
 
-- 区域 DT 的 `workflow.py` 是业务流程核心：接收本区导引后加载本区路网和 UAV
-  快照，启动本区推演，保存逐帧 CSV，计算本区统计，判断拥堵，按需调用航路
-  调整，推演通过后提交路网变化并下发导引。
-- 协调器只是分布式推演工具：统一仿真步、形成同步屏障并转发跨区域移交事件。
-  它不加载业务数据，不解释导引，也不判断拥堵或修改路网。
+## 1. 构建镜像并启动 Docker
+
+在 PowerShell 中进入仓库根目录。需要 Docker Desktop 的 Linux 容器引擎，以及本机 Python。区域服务共用一个镜像，协调器以该镜像为基础，因此先构建区域镜像，再构建协调器。
 
 ```powershell
-cd D:\shuo\sim_docker
-docker compose up -d --build
-docker compose ps
+cd D:\shuo\sim_docker_1
+docker compose -p sim_docker build region-dt-01
+docker compose -p sim_docker build simulation-coordinator
+docker compose -p sim_docker up -d --force-recreate --wait
+docker compose -p sim_docker ps
+Invoke-RestMethod http://127.0.0.1:18080/health
+Invoke-RestMethod http://127.0.0.1:18101/health
 ```
 
-协调器健康检查地址为 `http://127.0.0.1:18080/health`。区域1至区域35
-服务端口为 `18101` 至 `18135`，对应 PostgreSQL 宿主机端口为
-`15431` 至 `15465`。
+沿用已有容器的 Compose 项目名。本示例使用 `sim_docker`。区域 HTTP 服务使用宿主机端口 `18101–18135`，协调器使用 `18080`，区域 PostgreSQL 使用 `15431–15465`。首次使用空数据库卷时执行初始化 SQL，随后导入各区域的种子 CSV。重建容器会继续使用已有数据库卷和挂载的 `output`。 [区域镜像](region_image/Dockerfile) · [协调器镜像](coordinator_image/Dockerfile) · [数据库入口](region_image/entrypoint.sh) · [初始化 SQL](initdb/001_schema_.sql) · [种子导入](region_image/import_region_data.sh)
 
-提交交付版完整 `centralized_regional` 跨区冒烟测试。该脚本临时模拟中心 DT，
-默认从 35 个区域容器的 `/api/v1/topology` 汇总全局图，再向区域1和区域2的
-`/api/v1/guidance` 提交同一次导引；导引不是提交给协调器：
+## 2. 启动前端
+
+在仓库根目录打开两个终端，各运行一条命令并保持进程运行。
 
 ```powershell
-C:\Users\coolguykid\anaconda3\envs\traffic\python.exe `
-  scripts\submit_guidance_demo.py `
-  --topology-source docker `
-  --run-id workflow_demo_001 `
-  --duration 10
+python -m http.server 8767 --bind 127.0.0.1 --directory dt-web-demo/web-demo
 ```
-
-查询区域 1 的业务工作流：
 
 ```powershell
-Invoke-RestMethod `
-  http://127.0.0.1:18101/api/v1/simulations/workflow_demo_001/attempts/0 |
-  ConvertTo-Json -Depth 20
+python demos/round-comparison/serve.py
 ```
 
-查询协调器中该次推演尝试的同步状态：
+- [区域 DT 页面](http://127.0.0.1:8767/) 通过区域服务读取路网和回放。选择区域后进入「区域 DT」，选择运行轮次并加载回放。 [区域前端](dt-web-demo/web-demo/regional.js)
+- [双轮对比页](http://127.0.0.1:8768/) 直接读取已落盘的 `output`，用于对比飞行器数量和均速。 [对比服务](demos/round-comparison/serve.py) · [回放说明](demos/round-comparison/README.md)
+
+## 3. 启动 35 区单轮推演
+
+首次运行时，在用于提交任务的 Python 环境中安装 NumPy。每次使用新的运行 ID。
 
 ```powershell
-Invoke-RestMethod `
-  http://127.0.0.1:18080/api/v1/runs/workflow_demo_001/attempts/0 |
-  ConvertTo-Json -Depth 20
+python -m pip install "numpy>=2,<3"
+$runId = "r35-" + (Get-Date -Format "yyyyMMdd-HHmmss")
+python -u test/run_random_35_complete_mode.py --run-id $runId --uavs 10000 --duration 600 --departure-span 1 --seed 20261118 --submit-workers 8 --timeout 7200
 ```
 
-各区域的输出分别位于：
+该命令使用均匀导引、1 秒步长，正常完成时执行 600 步。脚本默认关闭航路调整并将拥堵阈值设为不会在这类测试中触发，适合跑满一轮。脚本出口会输出统计报告路径。 [运行入口与参数](test/run_random_35_complete_mode.py#L332) · [默认请求配置](test/run_random_35_complete_mode.py#L178)
 
-```text
-output/region_XX/<run_id>/attempt_000/uav_states.csv
-output/region_XX/<run_id>/attempt_000/edge_statistics.csv
+### 飞行器如何生成
+
+`generate_missions()` 用随机种子在 35 区近似均分起飞架数，从开放管道中抽取起点，每段管道最多分配一架初始飞行器，并随机选车道。目的地取另一区域的随机开放管道末端。初始沿边距离、速度和加速度均为 0。`--departure-span 1` 让所有任务的 `spawn_turn` 为 0，实际准入仍由安全控制决定。脚本保存 `test/runs/<run_id>/initial_snapshot.csv`。规划器在区域初始化时规划轨迹，失败的飞机标为 `BLOCKED` 并记录原因。 [任务生成](test/run_random_35_complete_mode.py#L74) · [初始任务归档](test/run_random_35_complete_mode.py#L155) · [初始规划](simulation_engine/local_session.py#L177)
+
+### 导引如何接入
+
+1. 提交脚本从 35 个区域的 `/api/v1/topology` 拉取有效拓扑，组装并序列化全局寻路图。 [拓扑读取](scripts/submit_guidance_demo.py#L168) · [全局建图](simulation_engine/routing_planning_input_adapter.py)
+2. `build_uniform_guidance()` 为每个有导引选择的源区域层生成比例，在本区域本层及可达目标层之间均分。要接入自定义导引，可在构造请求前传入自己的比例列表。每项含 `source_region_id`、`source_layer`、`target_region_id`、`target_layer` 和 `proportion`，同一源区域层的比例之和为 1。 [导引构造](test/run_random_35_complete_mode.py#L56) · [比例校验](region_service/models.py)
+3. `build_requests()` 按起飞区域分组任务。每区请求携带相同的 `global_routing_graph` 和 `global_guidance_transfers`，并携带本区的 `transfers` 与 `simulation_uavs`。`submit_requests()` 并行 POST 到各区域的 `/api/v1/guidance`。区域登记任务后初始化仿真并向协调器注册，协调器等注册集合与预期区域集合一致后启动。寻路时导引比例转换为边的附加代价，实际移交量由规划结果和仿真决定。 [请求与提交](test/run_random_35_complete_mode.py#L178) · [区域接收](region_service/app.py#L294) · [协调器注册](coordinator_service/app.py#L337) · [导引代价](simulation_engine/routing_planning_input_adapter.py)
+
+## 4. 接入航路调整并自动再推演
+
+下例复用单轮脚本的函数，提交前将 `max_adjustment_rounds` 设为 1，并用 `congestion_policy={}` 启用默认在线评估。PowerShell 在仓库根目录执行整段命令。
+
+```powershell
+@'
+from datetime import datetime
+from pathlib import Path
+import sys
+
+root = Path.cwd()
+sys.path.insert(0, str(root / "test"))
+import run_random_35_complete_mode as workload
+
+run_id = datetime.now().strftime("r35-adjust-%Y%m%d-%H%M%S")
+networks = workload.load_all_networks(
+    "docker", root / "region_data", "http://127.0.0.1:{port}"
+)
+graph = workload.build_global_partition_graph(
+    networks, max(int(n.get("_topology_version", 1)) for n in networks.values())
+)
+missions = workload.generate_missions(networks, 10000, 1, 20261118)
+transfers = workload.build_uniform_guidance(graph)
+requests = workload.build_requests(run_id, 600, missions, networks, graph, transfers)
+for request in requests.values():
+    request.update(max_adjustment_rounds=1, congestion_policy={})
+
+print(run_id, flush=True)
+workload.submit_requests(requests, 8)
+for attempt_id in range(2):
+    result = workload.wait_for_run(run_id, 7200, 600, attempt_id=attempt_id)
+    if result["status"] == "failed":
+        raise RuntimeError(result.get("error"))
+    print(attempt_id, result["completed_steps"], result.get("collective_decision"), flush=True)
+    if result.get("collective_decision") != "rerun_required":
+        break
+'@ | python -u -
 ```
 
-完整职责、执行链、源码结构、接口以及已验证结果见
-`docs/区域DT业务工作流与跨区协调器职责_2026-11-05.md`。
+- **在线评估**。区域引擎每步从内存采样，每 5 秒输出最近 60 秒的滚动统计。完整窗口内，同一路段容量利用率至少 80%、窗口均速不超过限速的 50%，连续累计 15 秒时触发。协调器等各区写完同一帧，再结束当轮并收齐决策。 [统计窗口](simulation_engine/statistics.py) · [在线评估入口](region_service/distributed_runtime.py#L147) · [拥堵阈值](region_service/integration_ports.py#L25) · [协调器停轮](coordinator_service/app.py#L257)
+- **算法输入与输出**。需要调整的区域将当轮有效拓扑、累计调整、拥堵评估和滚动统计 CSV 传给适配器。适配器选取触发时刻对应的完整统计窗口，将管道流出量和瞬时占用量映射为容量控制算法的观测。控制器输出设施级增量，包括管道限速和设施开闭变化。 [调整调用](region_service/workflow.py#L240) · [控制算法适配](region_service/network_adjustment_adapter.py) · [容量控制器](航道容量项目代码/airway/control.py)
+- **再次推演**。协调器判定 `rerun_required` 且有调整额度时，各区自动应用本区累计调整，复用原始飞行器任务和导引，在新的有效快照上重新规划，从 0 秒启动下一轮。同一 `run_id` 下轮次依次为 `attempt_000`、`attempt_001`。如果首轮没有触发拥堵，流程只运行一轮。推演通过后的运行系统导引下发仍是预留接口，区域可能显示 `waiting_guidance_dispatch`。 [轮次与快照](region_service/workflow.py#L112) · [拓扑增量](region_service/topology_adjustments.py) · [导引下发接口](region_service/integration_ports.py#L99)
 
-三个核心模块逐文件、逐函数的输入输出和调用关系见
-`docs/三模块源码函数接口与调用关系_2026-11-05.md`。
+## 5. 查询进度与结果
+
+将 `$runId` 设为实际运行 ID。区域接口查询工作流，协调器接口查询对应推演轮次。
+
+```powershell
+Invoke-RestMethod "http://127.0.0.1:18101/api/v1/simulations/$runId/attempts/0"
+Invoke-RestMethod "http://127.0.0.1:18080/api/v1/runs/$runId/attempts/0"
+```
+
+各区输出目录为 `output/region_XX/<run_id>/attempt_NNN/`，包含 `topology.json`、`frame_times.csv`、`uav_states.csv`、`edge_statistics.csv` 和 `edge_statistics_fixed_60s.csv`。事件接口路径为 `/api/v1/simulations/<run_id>/attempts/0/events`，可查看 `evaluated`、`network_adjustment_proposed` 等事件。 [区域状态接口](region_service/app.py) · [协调器状态接口](coordinator_service/app.py) · [CSV 输出](simulation_engine/csv_output.py) · [拓扑归档](region_service/workflow.py#L145)
+
+更多资料见 [双轮演示说明](docs/35区域双轮推演演示与修改说明_2026-11-26.md) 和 [数据库字段及区域 1 示例](docs/Docker数据库初始化表结构与区域1示例.md)。
