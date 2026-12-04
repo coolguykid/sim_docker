@@ -323,7 +323,7 @@ class RegionalControl:
         return loser, winner, False
 
     def compute(self, uavs, now, dt, next_region_callback=None, new_ids=(),
-                locked_predictions=None):
+                locked_predictions=None, *, yield_ids=()):
         now, dt = float(now), float(dt)
         if not math.isfinite(now) or not math.isfinite(dt) or dt <= 0:
             raise ValueError('now must be finite and dt finite and positive')
@@ -490,7 +490,8 @@ class RegionalControl:
         for uid in fleet:
             if uid in deferred:
                 continue
-            prediction = highest_feasible(uid, bounds[uid][0])
+            upper = -bounds[uid][1] if uid in yield_ids else bounds[uid][0]
+            prediction = highest_feasible(uid, upper)
             if prediction is None and uid in cold and fleet[uid]._road_state.speed > 0.0:
                 # A handed-off aircraft may arrive faster than the target
                 # region's entry ramp/edge speed cap allows.  Modulate its
@@ -500,7 +501,7 @@ class RegionalControl:
                     fleet[uid]._road_state.speed = orig_speed * factor
                     fleet[uid]._road_state.last_acceleration = 0.0
                     invalidate_cache(uid)
-                    prediction = highest_feasible(uid, bounds[uid][0])
+                    prediction = highest_feasible(uid, upper)
                     if prediction is not None:
                         break
             if prediction is None:

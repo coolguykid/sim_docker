@@ -6,8 +6,8 @@ from copy import copy
 from dataclasses import replace
 from types import SimpleNamespace
 
+from uav_sim.algorithms.conflict_zone_control import ConflictZoneControl
 from uav_sim.airspace.partition_graph import PartitionMaps
-from uav_sim.algorithms.regional_control import RegionalControl
 from uav_sim.distributed.regional_backend import RegionalRoutingBackend
 from uav_sim.entities.partition_motion import RoadState
 
@@ -17,6 +17,12 @@ from .routing_planning_input_adapter import (
     overlay_local_region, pipe_edge_id, ramp_edge_id, regional_node_id)
 from .delivered_uav import DeliveredUAV
 from .statistics import EdgeStatisticsTracker, FixedIntervalEdgeStatisticsTracker
+
+
+_CONFLICT_EDGES = {
+    12: (ramp_edge_id(12, 101), ramp_edge_id(12, 102)),
+    17: (ramp_edge_id(17, 31), pipe_edge_id(17, 193)),
+}
 
 
 class LocalSimulationSession:
@@ -63,7 +69,8 @@ class LocalSimulationSession:
         )
         self.routing_backend = RegionalRoutingBackend(
             self.maps, mode="centralized_regional", use_ray=False)
-        self.control = RegionalControl(self.graph)
+        self.control = ConflictZoneControl(
+            self.graph, self.region_id, _CONFLICT_EDGES.get(self.region_id, ()))
         self.time = 0.0
         self.step_index = 0
         self.uavs, self.missions, self.epochs, self.exit_portals = {}, {}, {}, {}
@@ -410,6 +417,7 @@ class LocalSimulationSession:
         for uav in checkpoint["uavs"].values():
             uav._road_state = copy(uav._road_state)
         self._batch_checkpoint = checkpoint
+        self._batch_conflict_owner = self.control.owner
         self.prepare_substep(frame_index, start, end - start)
         proposals = self._prepared_substep["proposals"]
         events = [
@@ -470,9 +478,11 @@ class LocalSimulationSession:
         """
         if rollback:
             self.__dict__.update(self._batch_checkpoint)
+            self.control.owner = self._batch_conflict_owner
             self._prepared_substep = None
             self._certified_frame_plan = None
         del self._batch_checkpoint
+        del self._batch_conflict_owner
         return {}
 
     def _portal_event(self, uid, state, frame_end):
